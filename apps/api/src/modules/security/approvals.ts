@@ -117,9 +117,9 @@ export class ApprovalService {
   async consume(id: string, actionInput: ToolAction): Promise<ApprovalRecord> {
     const action = ToolActionSchema.parse(actionInput);
     const digest = digestToolAction(action);
-    return this.repository.transition(id, ["approved"], (record) => {
+    const result = await this.repository.transition(id, ["approved"], (record) => {
       if (Date.parse(record.expiresAt) <= this.now().getTime()) {
-        throw new SecurityError("Approval has expired.", "APPROVAL_EXPIRED");
+        return { ...record, status: "expired", version: record.version + 1 };
       }
       if (record.actionDigest !== digest ||
           record.taskId !== action.taskId ||
@@ -130,12 +130,15 @@ export class ApprovalService {
       }
       return { ...record, status: "consumed", consumedAt: this.now().toISOString(), version: record.version + 1 };
     });
+    if (result.status === "expired") throw new SecurityError("Approval has expired.", "APPROVAL_EXPIRED");
+    return result;
   }
 
   async get(id: string): Promise<ApprovalRecord | null> {
     const record = await this.repository.get(id);
-    if (!record || record.status !== "pending" || Date.parse(record.expiresAt) > this.now().getTime()) return record;
-    return this.repository.transition(id, ["pending"], (current) => ({
+    if (!record || (record.status !== "pending" && record.status !== "approved") ||
+        Date.parse(record.expiresAt) > this.now().getTime()) return record;
+    return this.repository.transition(id, [record.status], (current) => ({
       ...current,
       status: "expired",
       version: current.version + 1
