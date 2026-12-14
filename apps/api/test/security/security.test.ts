@@ -47,7 +47,7 @@ test("blocks an ungranted capability and records a server-side audit event", asy
 test("requires human approval before a sensitive tool action executes", async () => {
   const { executor, audit } = setup();
   let executions = 0;
-  executor.registerTool("file.write", async () => { executions += 1; return "written"; });
+  executor.registerTool("file.write", async () => { executions += 1; return "written"; }, "filesystem.write");
 
   let approvalId = "";
   await assert.rejects(
@@ -101,7 +101,7 @@ test("rejects approvals bound to different arguments, agents, tasks, tools, or c
 test("rejects a rejected approval and prevents execution", async () => {
   const { executor, approvals } = setup();
   let executions = 0;
-  executor.registerTool("file.write", async () => { executions += 1; });
+  executor.registerTool("file.write", async () => { executions += 1; }, "filesystem.write");
   const record = await approvals.request(action);
   await executor.reject(record.id, "human-owner", "Not authorized.");
   await assert.rejects(
@@ -131,7 +131,7 @@ test("allows an approval to be consumed only once under concurrent execution att
     executions += 1;
     await new Promise((resolve) => setTimeout(resolve, 5));
     return "ok";
-  });
+  }, "filesystem.write");
   const record = await approvals.request(action);
   await executor.approve(record.id, "human-owner");
   const attempts = await Promise.allSettled([
@@ -225,9 +225,21 @@ test("rejects approval requests for actions outside the configured approval poli
   );
 });
 
+test("does not allow a granted capability to be substituted for a tool's registered capability", async () => {
+  const { executor, capabilities } = setup();
+  let executions = 0;
+  executor.registerTool("file.write", async () => { executions += 1; return "written"; }, "filesystem.write");
+  capabilities.grant({ taskId: "task-1", agentId: "agent-1", capability: "filesystem.read", grantedBy: "policy-engine" });
+  await assert.rejects(
+    () => executor.execute({ action: { ...action, capability: "filesystem.read" }, actorId: "agent-1" }),
+    (error: unknown) => error instanceof SecurityError && error.code === "CAPABILITY_DENIED"
+  );
+  assert.equal(executions, 0);
+});
+
 test("rejects duplicate tool registration and unregistered tool execution", async () => {
   const { executor } = setup();
-  executor.registerTool("file.write", async () => "ok");
+  executor.registerTool("file.write", async () => "ok", "filesystem.write");
   assert.throws(() => executor.registerTool("file.write", async () => "duplicate"));
   await assert.rejects(
     () => executor.execute({ action: { ...action, toolId: "unknown.tool" }, actorId: "agent-1" }),
