@@ -27,3 +27,10 @@
 - **Decision:** Downloaded skills, generated code, browser sessions, and filesystem operations must execute in constrained workers, not in the API process.
 - **Reason:** Skills and model outputs are untrusted input.
 - **Trade-off:** Worker orchestration and resource limits add infrastructure complexity.
+
+## 0005 — Action-bound, single-use approvals and task-scoped capabilities
+
+- **Status:** Accepted for internal development; production integration pending
+- **Decision:** Authorize tools through explicit task/agent/capability grants. Consequential actions require a human approval bound to the exact task, agent, tool, capability, and canonical argument digest. Consume each approval once, immediately before dispatch, and record the decision and outcome in an audit log.
+- **Reason:** Prevent capability escalation, approval replay, and time-of-check/time-of-use bypasses.
+- **Trade-off:** The initial repository is process-local memory only. Production requires trusted authentication adapters, transactional persistence, cross-replica atomic consumption, and isolated tool workers. The current API must not expose these services directly.
