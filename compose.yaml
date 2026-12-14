@@ -10,6 +10,20 @@ services:
     ports:
       - "3000:3000"
     restart: unless-stopped
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 2.0
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /run:size=64m,mode=755
+    volumes:
+      - agent-workspaces:/var/lib/agent-workspaces
 
   web:
     build:
@@ -20,3 +34,6 @@ services:
     depends_on:
       - api
     restart: unless-stopped
+
+volumes:
+  agent-workspaces:
