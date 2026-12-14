@@ -19,11 +19,17 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install browser runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y chromium
       - name: Install dependencies
         run: npm install
       - name: Typecheck
         run: npm run typecheck
       - name: Test API
+        env:
+          CHROMIUM_PATH: /usr/bin/chromium
         run: npm test
       - name: Build workspaces
         run: npm run build
