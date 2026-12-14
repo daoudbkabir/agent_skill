@@ -1,0 +1,188 @@
+import { randomUUID } from "node:crypto";
+import { ApprovalService } from "./approvals.js";
+import { digestToolAction } from "./action-digest.js";
+import { CapabilityPolicy } from "./capabilities.js";
+import { InMemoryAuditLog } from "./audit.js";
+import {
+  SecurityError,
+  ToolActionSchema,
+  type ApprovalRecord,
+  type ToolAction,
+  type ToolHandler,
+  type ToolExecutionContext
+} from "./types.js";
+
+export interface ToolExecutionRequest {
+  action: ToolAction;
+  actorId: string;
+  approvalId?: string;
+  signal?: AbortSignal;
+}
+
+export interface ApprovalPolicy {
+  requiresApproval(action: ToolAction): boolean;
+}
+
+export class SensitiveCapabilityApprovalPolicy implements ApprovalPolicy {
+  constructor(private readonly sensitiveCapabilities: ReadonlySet<string> = new Set([
+    "filesystem.write",
+    "browser.submit",
+    "external.publish",
+    "system.execute",
+    "tool.destructive"
+  ])) {}
+
+  requiresApproval(action: ToolAction): boolean {
+    return this.sensitiveCapabilities.has(action.capability);
+  }
+}
+
+export class ApprovalRequiredError extends SecurityError {
+  constructor(readonly approval: ApprovalRecord) {
+    super(`Human approval is required. Approval request ID: ${approval.id}`, "APPROVAL_REQUIRED");
+    this.name = "ApprovalRequiredError";
+  }
+}
+
+export class SecureToolExecutor {
+  private readonly handlers = new Map<string, ToolHandler>();
+
+  constructor(
+    private readonly capabilities: CapabilityPolicy,
+    private readonly approvals: ApprovalService,
+    private readonly audit: InMemoryAuditLog,
+    private readonly approvalPolicy: ApprovalPolicy = new SensitiveCapabilityApprovalPolicy()
+  ) {}
+
+  registerTool(toolId: string, handler: ToolHandler): void {
+    if (!toolId.trim() || this.handlers.has(toolId)) throw new Error("Tool ID must be non-empty and unique.");
+    this.handlers.set(toolId, handler);
+  }
+
+  async requestApproval(actionInput: ToolAction, actorId: string, ttlMs?: number): Promise<ApprovalRecord> {
+    const action = ToolActionSchema.parse(actionInput);
+    const digest = digestToolAction(action);
+    try {
+      this.capabilities.assertAllowed(action);
+    } catch (error) {
+      await this.writeAudit(action, actorId, "blocked", null, error instanceof Error ? error.message : "Capability denied.", digest);
+      throw error;
+    }
+    if (!this.approvalPolicy.requiresApproval(action)) {
+      throw new Error("This action does not require human approval under the active policy.");
+    }
+    const approval = await this.approvals.request(action, ttlMs);
+    await this.writeAudit(action, actorId, "approval_required", approval.id, "Approval request created.", digest);
+    return approval;
+  }
+
+  async approve(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
+    const approval = await this.approvals.approve(approvalId, actorId, reason);
+    await this.writeAuditFromApproval(approval, actorId, "approved", reason);
+    return approval;
+  }
+
+  async reject(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
+    const approval = await this.approvals.reject(approvalId, actorId, reason);
+    await this.writeAuditFromApproval(approval, actorId, "rejected", reason);
+    return approval;
+  }
+
+  async cancelApproval(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
+    const approval = await this.approvals.cancel(approvalId, actorId, reason);
+    await this.writeAuditFromApproval(approval, actorId, "blocked", reason ?? "Approval cancelled.");
+    return approval;
+  }
+
+  async execute<T = unknown>(request: ToolExecutionRequest): Promise<T> {
+    const action = ToolActionSchema.parse(request.action);
+    const digest = digestToolAction(action);
+    const handler = this.handlers.get(action.toolId);
+    if (!handler) {
+      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Tool is not registered.", digest);
+      throw new SecurityError("Tool is not registered.", "TOOL_NOT_FOUND");
+    }
+
+    try {
+      this.capabilities.assertAllowed(action);
+    } catch (error) {
+      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, error instanceof Error ? error.message : "Capability denied.", digest);
+      throw error;
+    }
+
+    let consumedApproval: ApprovalRecord | null = null;
+    if (this.approvalPolicy.requiresApproval(action)) {
+      if (!request.approvalId) {
+        const approval = await this.approvals.request(action);
+        await this.writeAudit(action, request.actorId, "approval_required", approval.id, "Execution blocked pending human approval.", digest);
+        throw new ApprovalRequiredError(approval);
+      }
+      try {
+        consumedApproval = await this.approvals.consume(request.approvalId, action);
+        await this.writeAudit(action, request.actorId, "approved", consumedApproval.id, "Single-use approval consumed immediately before execution.", digest);
+      } catch (error) {
+        const outcome = error instanceof SecurityError && error.code === "APPROVAL_EXPIRED" ? "expired" : "blocked";
+        await this.writeAudit(action, request.actorId, outcome, request.approvalId, error instanceof Error ? error.message : "Approval validation failed.", digest);
+        throw error;
+      }
+    } else if (request.approvalId) {
+      await this.writeAudit(action, request.actorId, "blocked", request.approvalId, "Unexpected approval supplied for an action outside the approval policy.", digest);
+      throw new SecurityError("This action does not accept an approval token.", "APPROVAL_MISMATCH");
+    }
+
+    const context: ToolExecutionContext = {
+      taskId: action.taskId,
+      agentId: action.agentId,
+      toolId: action.toolId,
+      ...(request.signal ? { signal: request.signal } : {})
+    };
+    try {
+      const result = await handler(action.arguments, context) as T;
+      await this.writeAudit(action, request.actorId, "executed", consumedApproval?.id ?? null, "Tool execution completed.", digest);
+      return result;
+    } catch (error) {
+      await this.writeAudit(action, request.actorId, "failed", consumedApproval?.id ?? null, error instanceof Error ? error.message : "Tool execution failed.", digest);
+      throw error;
+    }
+  }
+
+  private async writeAudit(
+    action: ToolAction,
+    actorId: string,
+    outcome: "blocked" | "approval_required" | "approved" | "rejected" | "expired" | "executed" | "failed",
+    approvalId: string | null,
+    detail: string | null,
+    actionDigest = digestToolAction(action)
+  ): Promise<void> {
+    await this.audit.append({
+      taskId: action.taskId,
+      agentId: action.agentId,
+      toolId: action.toolId,
+      capability: action.capability,
+      actionDigest,
+      outcome,
+      actorId,
+      approvalId,
+      detail
+    });
+  }
+
+  private async writeAuditFromApproval(
+    approval: ApprovalRecord,
+    actorId: string,
+    outcome: "approved" | "rejected" | "blocked",
+    detail: string | null
+  ): Promise<void> {
+    await this.audit.append({
+      taskId: approval.taskId,
+      agentId: approval.agentId,
+      toolId: approval.toolId,
+      capability: approval.capability,
+      actionDigest: approval.actionDigest,
+      outcome,
+      actorId,
+      approvalId: approval.id,
+      detail
+    });
+  }
+}
