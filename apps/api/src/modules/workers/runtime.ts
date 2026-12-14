@@ -27,14 +27,19 @@ export function createWorkerRuntime(options: WorkerRuntimeOptions) {
   registerWorkspaceTools(executor, workers, workspaces);
   registerBrowserTools(executor, workers);
 
+  const taskSessions = {
+    startTask: async (taskId: string): Promise<void> => { await session.startTask(taskId); },
+    stopTask: (taskId: string): Promise<void> => session.stopTask(taskId),
+    stopAll: (): Promise<void> => session.stopAll()
+  };
+
   return {
-    workers,
-    workspaces,
-    session,
+    session: taskSessions,
     capabilities,
     approvals,
     audit,
     executor,
+    health: () => workers.health(),
     shutdown: async () => { await session.stopAll(); await workers.shutdown(); }
   };
 }
