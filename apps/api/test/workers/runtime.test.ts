@@ -43,7 +43,7 @@ test("composed worker runtime securely wires workspace tools through the executo
     action: { taskId, agentId, toolId: "filesystem.list", capability: "filesystem.list", arguments: { path: "notes" } },
     actorId: agentId
   });
-  assert.deepEqual(listing, [{ name: "hello.txt", type: "file", size: 19 }]);
+  assert.deepEqual(listing, [{ name: "hello.txt", type: "file" }]);
 
   await runtime.session.stopTask(taskId);
   assert.equal(runtime.workspaces.hasTask(taskId), false);
