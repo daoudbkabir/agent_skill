@@ -22,9 +22,11 @@ The descriptor-anchored implementation relies on Linux `/proc/self/fd`, director
 
 ## Browser worker
 
-`BrowserWorker` provides lifecycle operations for navigation, inspection, screenshot capture, form staging, and download requests. `registerBrowserTools` registers each operation with `SecureToolExecutor`, preserving task/agent capability checks, action-bound approvals, single-use approval consumption, and audit events. The reference worker maintains session state inside the child process and returns a placeholder screenshot/download result; it does not make unrestricted network requests or drive a real browser engine yet.
+`BrowserWorker` drives a real headless Chromium instance through `playwright-core`. One worker process owns one browser context per task, including cookies and storage. Task termination sends SIGTERM so the worker can close Chromium before a bounded SIGKILL fallback. Navigation and each page request permit only credential-free HTTP(S) destinations whose DNS answers are not private, loopback, link-local, multicast, or reserved. Service workers and WebSockets are blocked, and browser page requests are limited to GET/HEAD/OPTIONS so page scripts cannot silently perform state-changing requests. Download redirects are checked individually; response bodies are streamed with a strict byte limit before writing beneath the assigned workspace.
 
-A production browser adapter must run the browser in a separate sandbox, restrict destinations and downloads, isolate cookies/storage per task, redact secrets from logs, enforce navigation and upload policies, and require approval for submit/send/publish/download actions according to policy.
+Inspection returns bounded page text and form-control metadata. Screenshots return bounded JPEG data. Form filling matches labels/placeholders and never submits a form. Downloads are saved under `downloads/` in the task workspace and require both a workspace assignment and the sensitive `browser.download` capability, which is approval-gated by default.
+
+The destination checks are defense in depth, not a replacement for network egress filtering. DNS rebinding, unusual resolver behavior, and browser/runtime vulnerabilities require a controlled egress proxy or container network policy. Browser tools must be registered through `SecureToolExecutor`; each tool ID is bound to its exact required capability, and consequential actions require single-use approval.
 
 ## Integration rule
 
