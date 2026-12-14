@@ -18,7 +18,7 @@ export class WorkerManager {
   private readonly workers = new Map<string, ManagedWorker>(); private readonly assignments = new Map<string, string>(); private readonly workspaces = new Map<string, string>(); private readonly workspaceOwners = new Map<string, string>(); private readonly queues = new Map<string, Promise<void>>(); private readonly generations = new Map<string, number>();
 
   constructor(options: WorkerManagerOptions = {}) {
-    this.maxWorkers = options.maxWorkers ?? 4; this.timeoutMs = options.timeoutMs ?? 10_000; this.maxOldSpaceMb = options.maxOldSpaceMb ?? 128; this.maxFileBytes = options.maxFileBytes ?? 5 * 1024 * 1024; this.maxFrameBytes = options.maxFrameBytes ?? 1 * 1024 * 1024; this.workspaceRoot = options.workspaceRoot ? resolve(options.workspaceRoot) : undefined; this.workerScript = options.workerScript ?? join(dirname(fileURLToPath(import.meta.url)), "worker-child.cjs");
+    this.maxWorkers = options.maxWorkers ?? 4; this.timeoutMs = options.timeoutMs ?? 30_000; this.maxOldSpaceMb = options.maxOldSpaceMb ?? 128; this.maxFileBytes = options.maxFileBytes ?? 5 * 1024 * 1024; this.maxFrameBytes = options.maxFrameBytes ?? 1 * 1024 * 1024; this.workspaceRoot = options.workspaceRoot ? resolve(options.workspaceRoot) : undefined; this.workerScript = options.workerScript ?? join(dirname(fileURLToPath(import.meta.url)), "worker-child.cjs");
     if (this.maxWorkers < 1 || this.timeoutMs < 1 || this.maxOldSpaceMb < 16 || !Number.isSafeInteger(this.maxFileBytes) || this.maxFileBytes < 1 || !Number.isSafeInteger(this.maxFrameBytes) || this.maxFrameBytes < 256) throw new Error("Invalid worker manager limits.");
   }
 
