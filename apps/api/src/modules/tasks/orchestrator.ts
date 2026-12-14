@@ -1,0 +1,175 @@
+import { randomUUID } from "node:crypto";
+import { CreateTaskSchema, type AgentHandler, type AgentSpec, type CreateTaskInput, type TaskRecord } from "./types.js";
+import { TaskConflictError, TaskNotFoundError, type TaskRepository } from "./repository.js";
+
+const now = (): string => new Date().toISOString();
+const safeError = (error: unknown): string =>
+  (error instanceof Error ? error.message : "Agent execution failed").slice(0, 1_000);
+
+export class TaskOrchestrator {
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly executions = new Map<string, Promise<TaskRecord>>();
+
+  constructor(
+    private readonly repository: TaskRepository,
+    private readonly agentHandler: AgentHandler
+  ) {}
+
+  async create(input: CreateTaskInput): Promise<TaskRecord> {
+    const parsed = CreateTaskSchema.parse(input);
+    const timestamp = now();
+    const task: TaskRecord = {
+      id: randomUUID(),
+      prompt: parsed.prompt,
+      status: "queued",
+      maxParallelAgents: parsed.maxParallelAgents,
+      version: 0,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      agents: parsed.agents.map((agent) => ({
+        id: agent.id,
+        instruction: agent.instruction,
+        status: "pending",
+        output: null,
+        error: null,
+        startedAt: null,
+        finishedAt: null
+      })),
+      sharedContext: { ...parsed.initialContext },
+      events: [{ id: randomUUID(), type: "task.created", at: timestamp, message: "Task queued." }]
+    };
+    return this.repository.create(task);
+  }
+
+  async get(taskId: string): Promise<TaskRecord> {
+    const task = await this.repository.get(taskId);
+    if (!task) throw new TaskNotFoundError(taskId);
+    return task;
+  }
+
+  async list(limit?: number): Promise<TaskRecord[]> {
+    return this.repository.list(limit);
+  }
+
+  execute(taskId: string): Promise<TaskRecord> {
+    const existing = this.executions.get(taskId);
+    if (existing) return existing;
+    const execution = this.executeOnce(taskId).finally(() => {
+      this.executions.delete(taskId);
+      this.controllers.delete(taskId);
+    });
+    this.executions.set(taskId, execution);
+    return execution;
+  }
+
+  async cancel(taskId: string): Promise<TaskRecord> {
+    const task = await this.get(taskId);
+    if (task.status === "completed" || task.status === "failed" || task.status === "cancelled") {
+      throw new TaskConflictError(`Cannot cancel a task in state '${task.status}'.`);
+    }
+    const controller = this.controllers.get(taskId);
+    if (controller) {
+      controller.abort(new Error("Task cancelled by user."));
+      return this.get(taskId);
+    }
+    return this.repository.update(taskId, (current) => ({
+      ...current,
+      status: "cancelled",
+      agents: current.agents.map((agent) => agent.status === "pending"
+        ? { ...agent, status: "cancelled", finishedAt: now() }
+        : agent),
+      events: [...current.events, { id: randomUUID(), type: "task.cancelled", at: now(), message: "Task cancelled before execution." }]
+    }));
+  }
+
+  private async executeOnce(taskId: string): Promise<TaskRecord> {
+    const initial = await this.get(taskId);
+    if (initial.status !== "queued") {
+      throw new TaskConflictError(`Task must be queued before execution; current state is '${initial.status}'.`);
+    }
+
+    const controller = new AbortController();
+    this.controllers.set(taskId, controller);
+    await this.repository.update(taskId, (current) => ({
+      ...current,
+      status: "running",
+      events: [...current.events, { id: randomUUID(), type: "task.started", at: now(), message: "Task execution started." }]
+    }));
+
+    let nextIndex = 0;
+    const worker = async (): Promise<void> => {
+      while (!controller.signal.aborted) {
+        const index = nextIndex++;
+        const task = await this.get(taskId);
+        const agent = task.agents[index];
+        if (!agent) return;
+        await this.repository.update(taskId, (current) => ({
+          ...current,
+          agents: current.agents.map((item) => item.id === agent.id
+            ? { ...item, status: "running", startedAt: now() }
+            : item),
+          events: [...current.events, { id: randomUUID(), type: "agent.started", at: now(), agentId: agent.id, message: `Agent ${agent.id} started.` }]
+        }));
+
+        try {
+          const current = await this.get(taskId);
+          const result = await this.agentHandler({
+            taskId,
+            prompt: current.prompt,
+            agent: { id: agent.id, instruction: agent.instruction } satisfies AgentSpec,
+            sharedContext: { ...current.sharedContext },
+            signal: controller.signal
+          });
+          if (controller.signal.aborted) throw controller.signal.reason ?? new Error("Execution aborted.");
+          await this.repository.update(taskId, (record) => ({
+            ...record,
+            agents: record.agents.map((item) => item.id === agent.id
+              ? { ...item, status: "completed", output: result.output, finishedAt: now() }
+              : item),
+            sharedContext: { ...record.sharedContext, ...(result.contextUpdates ?? {}) },
+            events: [...record.events, { id: randomUUID(), type: "agent.completed", at: now(), agentId: agent.id, message: `Agent ${agent.id} completed.` }]
+          }));
+        } catch (error) {
+          const cancelled = controller.signal.aborted;
+          await this.repository.update(taskId, (record) => ({
+            ...record,
+            agents: record.agents.map((item) => item.id === agent.id
+              ? { ...item, status: cancelled ? "cancelled" : "failed", error: cancelled ? null : safeError(error), finishedAt: now() }
+              : item),
+            events: [...record.events, {
+              id: randomUUID(),
+              type: cancelled ? "agent.cancelled" : "agent.failed",
+              at: now(),
+              agentId: agent.id,
+              message: cancelled ? `Agent ${agent.id} cancelled.` : `Agent ${agent.id} failed: ${safeError(error)}`
+            }]
+          }));
+          if (cancelled) return;
+        }
+      }
+    };
+
+    const concurrency = Math.min(initial.maxParallelAgents, initial.agents.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+    return this.repository.update(taskId, (current) => {
+      const cancelled = controller.signal.aborted;
+      const failed = current.agents.some((agent) => agent.status === "failed");
+      const status = cancelled ? "cancelled" : failed ? "failed" : "completed";
+      const pendingStatus = cancelled ? "cancelled" : "failed";
+      return {
+        ...current,
+        status,
+        agents: current.agents.map((agent) => agent.status === "pending"
+          ? { ...agent, status: pendingStatus, finishedAt: now() }
+          : agent),
+        events: [...current.events, {
+          id: randomUUID(),
+          type: `task.${status}`,
+          at: now(),
+          message: `Task ${status}.`
+        }]
+      };
+    });
+  }
+}
