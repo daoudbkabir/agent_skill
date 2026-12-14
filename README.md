@@ -2,7 +2,7 @@
 
 An open-source, approval-first AI agent workspace. The project is being developed incrementally with explicit security boundaries, testable modules, and no paid-provider dependency by default.
 
-> **Status:** Early foundation (v0.1.0). This is not yet a production-ready agent platform.
+> **Status:** Early development (v0.1.0). This is not yet a production-ready agent platform.
 
 ## Current foundation
 
@@ -11,11 +11,15 @@ An open-source, approval-first AI agent workspace. The project is being develope
 - Fastify API with validated environment configuration
 - Stateful task orchestration core with bounded parallel agent execution
 - Task lifecycle, cancellation, shared context, and event history
-- Health endpoint and API test
+- Internal OpenAI-compatible model gateway with free-first routing, retries, timeout, fallback, and circuit breaking
+- Internal security module with task-scoped capabilities, action-bound single-use approvals, and audit events
+- Health endpoint and API tests
 - React + Vite frontend shell
 - Shared Zod contract package
-- GitHub Actions CI scaffold
+- GitHub Actions CI
 - Docker Compose development setup
+
+The model gateway and security/approval engine are internal services. No unauthenticated model or tool-execution endpoints are exposed. See [Model Gateway](docs/architecture/MODEL_GATEWAY.md) and [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md) for configuration and important production limitations.
 
 ## Repository layout
 
@@ -70,8 +74,8 @@ npm run build
 
 ## Security
 
-Never commit credentials, access tokens, personal data, or real environment files. Use `.env.example` as a template. Report security issues privately to the repository owner rather than publishing exploit details.
+Never commit credentials, access tokens, personal data, or real environment files. Use .env.example as a template. Report security issues privately to the repository owner rather than publishing exploit details.
 
 ## Roadmap
 
-See [Architecture](docs/architecture/OVERVIEW.md) and [Decision log](docs/decisions/DECISIONS.md).
+See [Architecture](docs/architecture/OVERVIEW.md), [Model Gateway](docs/architecture/MODEL_GATEWAY.md), [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md), and [Decision log](docs/decisions/DECISIONS.md).
