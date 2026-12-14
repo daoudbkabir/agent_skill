@@ -1,49 +1,30 @@
 const { randomUUID } = require("node:crypto");
 const { createInterface } = require("node:readline");
 const { constants } = require("node:fs");
-const { open, readFile, realpath, readdir, stat } = require("node:fs/promises");
-const { resolve, sep } = require("node:path");
+const { open, realpath, readdir } = require("node:fs/promises");
+const { resolve, sep, posix } = require("node:path");
 const configuredWorkspace = process.env.AGENT_WORKSPACE || "";
 const maxFileBytes = Number(process.env.AGENT_MAX_FILE_BYTES || 5242880);
 const browserState = { url: "about:blank", fields: {}, downloads: [] };
 const frame = (value) => `${JSON.stringify(value)}\n`;
+const noFollow = constants.O_NOFOLLOW || 0;
+const directoryFlags = constants.O_RDONLY | (constants.O_DIRECTORY || 0) | noFollow;
 const inside = (base, candidate) => candidate === base || candidate.startsWith(`${base}${sep}`);
-async function workspaceRoot() {
-  if (!configuredWorkspace || !configuredWorkspace.startsWith(sep)) throw new Error("Filesystem worker has no server-assigned workspace.");
-  const root = await realpath(configuredWorkspace);
-  if (root !== resolve(configuredWorkspace)) throw new Error("Assigned workspace path is not canonical.");
-  return root;
-}
-async function safeExisting(input) {
-  const root = await workspaceRoot();
-  if (!input || input.includes("\0")) throw new Error("Invalid worker path.");
-  const candidate = resolve(root, input);
-  if (!inside(root, candidate)) throw new Error("Worker path escapes its workspace.");
-  const actual = await realpath(candidate);
-  if (!inside(root, actual)) throw new Error("Worker path resolves outside its workspace.");
-  return { root, actual };
-}
-async function safeWrite(input, content) {
-  const root = await workspaceRoot();
-  if (!input || input.includes("\0")) throw new Error("Invalid worker path.");
-  const candidate = resolve(root, input);
-  if (!inside(root, candidate)) throw new Error("Worker path escapes its workspace.");
-  const parent = resolve(candidate, "..");
-  const parentReal = await realpath(parent);
-  if (!inside(root, parentReal)) throw new Error("Worker parent resolves outside its workspace.");
-  if (Buffer.byteLength(content) > maxFileBytes) throw new Error("File exceeds the worker size limit.");
-  const handle = await open(candidate, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW || 0), 0o600);
-  try { await handle.writeFile(content, "utf8"); } finally { await handle.close(); }
-  return { path: input, bytes: Buffer.byteLength(content) };
-}
+function parts(input) { if (!input || input.includes("\0") || posix.isAbsolute(input)) throw new Error("Invalid worker path."); const values = input.split("/").filter(Boolean); if (values.some((part) => part === "." || part === "..")) throw new Error("Worker path escapes its workspace."); return values; }
+async function rootHandle() { if (!configuredWorkspace || !configuredWorkspace.startsWith(sep)) throw new Error("Filesystem worker has no server-assigned workspace."); const canonical = resolve(configuredWorkspace); if (await realpath(canonical) !== canonical) throw new Error("Assigned workspace path is not canonical."); const handle = await open(canonical, directoryFlags); if (!(await handle.stat()).isDirectory()) { await handle.close(); throw new Error("Assigned workspace is not a directory."); } return handle; }
+async function openParent(input) { const names = parts(input); const root = await rootHandle(); const handles = [root]; let current = root; for (const name of names.slice(0, -1)) { const next = await open(`/proc/self/fd/${current.fd}/${name}`, directoryFlags); if (!(await next.stat()).isDirectory()) { await next.close(); throw new Error("Workspace path component is not a directory."); } handles.push(next); current = next; } return { names, handles, parent: current }; }
+async function closeAll(handles) { for (const handle of handles.reverse()) await handle.close().catch(() => undefined); }
+async function readFileSafe(input) { const { names, handles, parent } = await openParent(input); if (!names.length) { await closeAll(handles); throw new Error("A regular file path is required."); } const file = await open(`/proc/self/fd/${parent.fd}/${names.at(-1)}`, constants.O_RDONLY | noFollow); handles.push(file); try { const info = await file.stat(); if (!info.isFile()) throw new Error("Only regular files may be read."); if (info.size > maxFileBytes) throw new Error("File exceeds the worker size limit."); const buffer = Buffer.alloc(maxFileBytes + 1); const result = await file.read(buffer, 0, buffer.length, 0); if (result.bytesRead > maxFileBytes) throw new Error("File exceeds the worker size limit."); return buffer.subarray(0, result.bytesRead).toString("utf8"); } finally { await closeAll(handles); } }
+async function writeFileSafe(input, content) { const { names, handles, parent } = await openParent(input); if (!names.length) { await closeAll(handles); throw new Error("A regular file path is required."); } if (Buffer.byteLength(content) > maxFileBytes) { await closeAll(handles); throw new Error("File exceeds the worker size limit."); } const file = await open(`/proc/self/fd/${parent.fd}/${names.at(-1)}`, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | noFollow, 0o600); handles.push(file); try { const info = await file.stat(); if (!info.isFile()) throw new Error("Only regular files may be written."); const result = await file.write(content, 0, "utf8"); if (result.bytesWritten !== Buffer.byteLength(content)) throw new Error("Bounded worker write was incomplete."); return { path: input, bytes: result.bytesWritten }; } finally { await closeAll(handles); } }
+async function listSafe(input) { const names = input === "." ? [] : parts(input); const { handles, parent } = await openParent(names.join("/")); try { return (await readdir(`/proc/self/fd/${parent.fd}`, { withFileTypes: true })).map((entry) => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" })); } finally { await closeAll(handles); } }
 async function execute(request) {
   switch (request.operation) {
     case "echo": return request.input;
     case "sleep": { const ms = Number(request.input.ms || 0); if (!Number.isInteger(ms) || ms < 0 || ms > 60000) throw new Error("Sleep duration is outside the allowed range."); await new Promise((r) => setTimeout(r, ms)); return { sleptMs: ms }; }
     case "crash": process.exit(1);
-    case "filesystem.read": { const { actual } = await safeExisting(String(request.input.path || "")); const data = await readFile(actual); if (data.byteLength > maxFileBytes) throw new Error("File exceeds the worker size limit."); const info = await stat(actual); if (!info.isFile()) throw new Error("Only regular files may be read."); return data.toString("utf8"); }
-    case "filesystem.write": return safeWrite(String(request.input.path || ""), String(request.input.content || ""));
-    case "filesystem.list": { const { actual } = await safeExisting(String(request.input.path || ".")); return (await readdir(actual, { withFileTypes: true })).map((entry) => ({ name: entry.name, type: entry.isDirectory() ? "directory" : "file" })); }
+    case "filesystem.read": return readFileSafe(String(request.input.path || ""));
+    case "filesystem.write": return writeFileSafe(String(request.input.path || ""), String(request.input.content || ""));
+    case "filesystem.list": return listSafe(String(request.input.path || "."));
     case "browser.navigate": browserState.url = String(request.input.url || ""); return { url: browserState.url, title: browserState.url };
     case "browser.inspect": return { url: browserState.url, title: browserState.url, fields: { ...browserState.fields } };
     case "browser.screenshot": return { format: "placeholder", url: browserState.url, capturedAt: new Date().toISOString() };
@@ -53,4 +34,4 @@ async function execute(request) {
 }
 const lines = createInterface({ input: process.stdin });
 process.stdout.write(frame({ type: "ready", workerId: randomUUID() }));
-lines.on("line", async (line) => { let request; try { request = JSON.parse(line); const output = await execute(request); process.stdout.write(frame({ type: "result", id: request.id, output })); } catch (error) { process.stdout.write(frame({ type: "error", id: request?.id || "00000000-0000-0000-0000-000000000000", code: "WORKER_OPERATION_FAILED", message: error instanceof Error ? error.message.slice(0, 2000) : "Worker operation failed." })); } });
+lines.on("line", async (line) => { let request; let requestId = "00000000-0000-0000-0000-000000000000"; try { request = JSON.parse(line); if (typeof request.id === "string") requestId = request.id; const output = await execute(request); process.stdout.write(frame({ type: "result", id: requestId, output })); } catch (error) { process.stdout.write(frame({ type: "error", id: requestId, code: "WORKER_OPERATION_FAILED", message: error instanceof Error ? error.message.slice(0, 2000) : "Worker operation failed." })); } });

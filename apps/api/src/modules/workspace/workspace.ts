@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 
 export class WorkspaceSecurityError extends Error {
@@ -85,7 +86,15 @@ export class WorkspaceManager {
     await mkdir(parent, { recursive: true, mode: 0o700 });
     const parentReal = await realpath(parent);
     if (!this.isInside(await realpath(workspace), parentReal)) throw new WorkspaceSecurityError("Parent path escapes the task workspace.", "PATH_OUTSIDE_WORKSPACE");
-    await writeFile(path, data, { mode: 0o600, flag: "w" });
+    const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW || 0), 0o600);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new WorkspaceSecurityError("Only regular files may be written.", "INVALID_PATH");
+      const result = await handle.write(data, 0, data.byteLength);
+      if (result.bytesWritten !== data.byteLength) throw new WorkspaceSecurityError("Bounded workspace write was incomplete.", "FILE_TOO_LARGE");
+    } finally {
+      await handle.close();
+    }
     return { path: relative(workspace, path), bytes: data.byteLength };
   }
 

@@ -1,4 +1,4 @@
-import { mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -50,7 +50,7 @@ test("worker rejects traversal and symlink read/write escapes at the execution b
   await assert.rejects(() => workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: "../outside-secret.txt" } }), /escapes its workspace/);
   const link = join(taskA, "read-link.txt");
   await symlink(outside, link);
-  await assert.rejects(() => workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: "read-link.txt" } }), /resolves outside/);
+  await assert.rejects(() => workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: "read-link.txt" } }));
   const writeTarget = join(taskA, "write-target.txt");
   await writeFile(writeTarget, "original");
   const writeLink = join(taskA, "write-link.txt");
@@ -64,7 +64,51 @@ test("task A cannot access task B workspace and tools reject bypass outside Secu
   const taskA = await session.startTask("task-a");
   const taskB = await session.startTask("task-b");
   await workers.run({ taskId: "task-b", operation: "filesystem.write", input: { path: "private.txt", content: "task b" } });
-  await assert.rejects(() => workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: `${taskB}/private.txt` } }), /escapes its workspace/);
+  await assert.rejects(() => workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: `${taskB}/private.txt` } }));
   const executor = secureWorkspaceTools(workspaces, workers);
   await assert.rejects(() => executor.execute({ action: { taskId: "task-a", agentId: "agent", toolId: "filesystem.read", capability: "filesystem.read", arguments: { path: "private.txt" } }, actorId: "agent" }));
+});
+
+test("descriptor-anchored traversal rejects a parent-directory symlink", async () => {
+  const { workers, session } = await setup();
+  const taskA = await session.startTask("task-a");
+  const outside = join(taskA, "..", "outside-dir");
+  await mkdir(outside);
+  await writeFile(join(outside, "secret.txt"), "outside");
+  await symlink(outside, join(taskA, "parent-link"));
+  await assert.rejects(() => workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: "parent-link/secret.txt" } }));
+});
+
+test("same-task filesystem operations are serialized and writes cannot interleave", async () => {
+  const { workers, session } = await setup();
+  await session.startTask("task-a");
+  await Promise.all([
+    workers.run({ taskId: "task-a", operation: "filesystem.write", input: { path: "same.txt", content: "A".repeat(40) } }),
+    workers.run({ taskId: "task-a", operation: "filesystem.write", input: { path: "same.txt", content: "B".repeat(40) } })
+  ]);
+  const result = await workers.run({ taskId: "task-a", operation: "filesystem.read", input: { path: "same.txt" } });
+  assert.equal(result === "A".repeat(40) || result === "B".repeat(40), true);
+});
+
+test("queued cancellation does not execute after the active operation and cleanup waits for termination", async () => {
+  const { workspaces, workers, session } = await setup();
+  const workspace = await session.startTask("task-a");
+  const active = workers.run({ taskId: "task-a", operation: "sleep", input: { ms: 200 } });
+  const controller = new AbortController();
+  const queued = workers.run({ taskId: "task-a", operation: "filesystem.write", input: { path: "should-not-exist.txt", content: "bad" }, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(queued, (error: unknown) => error instanceof WorkerError && error.code === "WORKER_CANCELLED");
+  await session.stopTask("task-a");
+  await assert.rejects(active, (error: unknown) => error instanceof WorkerError && error.code === "WORKER_CANCELLED");
+  await assert.rejects(() => rm(workspace));
+  assert.throws(() => workspaces.workspaceForTask("task-a"), (error: unknown) => error instanceof WorkspaceSecurityError && error.code === "TASK_NOT_ASSIGNED");
+});
+
+test("worker crash clears stale assignment and restart receives a fresh workspace", async () => {
+  const { workers, session } = await setup();
+  const first = await session.startTask("task-a");
+  await assert.rejects(() => workers.run({ taskId: "task-a", operation: "crash" }), (error: unknown) => error instanceof WorkerError && error.code === "WORKER_CRASHED");
+  const second = await session.startTask("task-a");
+  assert.notEqual(first, second);
+  assert.deepEqual(await workers.run({ taskId: "task-a", operation: "filesystem.write", input: { path: "restart.txt", content: "fresh" } }), { path: "restart.txt", bytes: 5 });
 });

@@ -6,7 +6,8 @@ export class WorkspaceWorkerSession {
   constructor(private readonly workspaces: WorkspaceManager, private readonly workers: WorkerManager) {}
 
   async startTask(taskId: string): Promise<string> {
-    const existed = this.workspaces.hasTask(taskId);
+    const existed = this.workspaces.hasTask(taskId) && this.workers.hasTaskWorker(taskId);
+    if (!existed && this.workspaces.hasTask(taskId)) await this.workspaces.cleanupTask(taskId);
     const workspace = existed ? this.workspaces.workspaceForTask(taskId) : await this.workspaces.create(taskId);
     try {
       this.workers.registerServerWorkspace(taskId, workspace);

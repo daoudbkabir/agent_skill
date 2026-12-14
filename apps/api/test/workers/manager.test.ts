@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { WorkerError, WorkerManager } from "../../src/modules/workers/index.js";
@@ -35,4 +38,15 @@ test("reports worker operation failures and does not share workers across tasks"
   await assert.rejects(() => manager.run({ taskId: "task-a", operation: "crash" }), (error: unknown) => error instanceof WorkerError && error.code === "WORKER_CRASHED");
   assert.equal(manager.health().activeWorkers, 0);
   assert.deepEqual(await manager.run({ taskId: "task-b", operation: "echo", input: { isolated: true } }), { isolated: true });
+});
+
+test("rejects an incorrect protocol response ID without waiting for a request timeout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agent-skill-protocol-"));
+  const script = join(root, "bad-worker.cjs");
+  await writeFile(script, "process.stdout.write(JSON.stringify({type:'ready',workerId:'bad'})+'\\n'); process.stdin.on('data',()=>process.stdout.write(JSON.stringify({type:'result',id:'00000000-0000-0000-0000-000000000001',output:'wrong'})+'\\n'));\n");
+  const manager = create({ workerScript: script, timeoutMs: 2_000 });
+  const started = Date.now();
+  await assert.rejects(() => manager.run({ taskId: "protocol-task", operation: "echo" }), (error: unknown) => error instanceof WorkerError && error.code === "WORKER_PROTOCOL");
+  assert.equal(Date.now() - started < 1_500, true);
+  await rm(root, { recursive: true, force: true });
 });

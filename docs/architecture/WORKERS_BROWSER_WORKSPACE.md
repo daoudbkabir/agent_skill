@@ -4,7 +4,7 @@
 
 ## Worker architecture
 
-`WorkerManager` owns short-lived child processes. A task is assigned to one worker at a time; repeated operations for the same task reuse that worker, while different tasks receive separate processes. Requests and responses use newline-delimited JSON frames validated with Zod. The manager enforces a worker-count limit, readiness before dispatch, per-operation timeout, cancellation by process termination, a V8 old-space limit, and a protocol-frame limit. Child exit, protocol errors, stdin failures, and failed operations reject pending requests and remove the task assignment so a later operation can recover with a fresh worker.
+`WorkerManager` owns short-lived child processes. A task is assigned to one worker at a time; repeated operations for the same task reuse that worker, while different tasks receive separate processes. Requests and responses use newline-delimited JSON frames validated with Zod. The manager enforces a worker-count limit, readiness before dispatch, per-operation timeout, cancellation by process termination, a V8 old-space limit, and a protocol-frame limit. Filesystem and browser operations for one task are serialized through a per-task queue; task generation changes reject queued work during cancellation or termination. Child exit, protocol errors, stdin failures, and failed operations reject pending requests and remove the task assignment so a later operation can recover with a fresh worker.
 
 The child worker exposes an allowlisted reference operation set only: echo/sleep for lifecycle tests, constrained workspace file operations, and a browser-session façade. It does not evaluate generated JavaScript, load arbitrary modules, inherit application environment variables, or receive provider credentials. The API process dispatches to the manager; it does not execute generated code directly.
 
@@ -12,9 +12,11 @@ The current process boundary is a defense-in-depth worker boundary, not a harden
 
 ## Workspace security
 
-`WorkspaceManager` creates a unique task directory below a configured root, applies restrictive permissions, resolves paths beneath the task directory, rejects traversal and NUL bytes, checks real paths to block symlink escapes, caps file size, and supports explicit cleanup. `WorkspaceWorkerSession` defines the lifecycle: create and register a server-owned task workspace, assign it to the worker, then terminate and clean it up. Filesystem operations fail closed if that lifecycle has not run; there is no `process.cwd()` fallback. The child independently enforces canonical realpath containment, rejects symlink escapes, uses `O_NOFOLLOW` for writes where available, and enforces the configured file-size limit. Callers cannot select a workspace root in tool arguments.
+`WorkspaceManager` creates a unique task directory below a configured root, applies restrictive permissions, resolves paths beneath the task directory, rejects traversal and NUL bytes, checks real paths to block symlink escapes, caps file size, and supports explicit cleanup. `WorkspaceWorkerSession` defines the lifecycle: create and register a server-owned task workspace, assign it to the worker, then terminate and clean it up. Filesystem operations fail closed if that lifecycle has not run; there is no `process.cwd()` fallback. Inside the child, each path component is opened from a held directory descriptor through `/proc/self/fd`, with `O_NOFOLLOW` and directory/file-type checks. Reads and writes operate on the resulting file descriptor with bounded buffers, so validation is not followed by a separate path-based access. Callers cannot select a workspace root in tool arguments.
 
 Workspace roots must be created outside the application source tree and must not contain secrets. Cleanup is best-effort on process failure; durable deployments need startup orphan cleanup and quota monitoring.
+
+The descriptor-anchored implementation relies on POSIX `/proc/self/fd`, directory file descriptors, and `O_NOFOLLOW`. Deployments without these primitives must disable worker filesystem operations rather than silently falling back to path-only validation. The parent `WorkspaceManager` also uses no-follow final opens, while the child boundary remains the authoritative enforcement point.
 
 ## Browser worker
 
