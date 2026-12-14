@@ -1,28 +1,30 @@
 # Initial Architecture
 
-**Status:** Foundation proposal implemented as scaffolding; detailed subsystem designs remain future work.
+**Status:** Core task runtime, model gateway, and internal security/approval domain modules are implemented. Production integration remains incomplete.
 
 ## Top-level components
 
 - **Web application:** user workspace and approval UI. It must not hold provider secrets.
 - **API:** authentication boundary, task API, policy enforcement, orchestration entry point.
-- **Agent runtime:** stateful task lifecycle and delegation. Planned as a separately testable module.
+- **Agent runtime:** stateful task lifecycle and delegation.
 - **Model gateway:** provider adapters, quota accounting, retries and fallback. Paid routes disabled unless explicitly enabled by the operator.
-- **Tool workers:** isolated execution for browser, filesystem and generated code tasks.
+- **Security and approval module:** task-scoped capabilities, action-bound human approvals, single-use consumption, and audit events. See [Security & Approvals](SECURITY_APPROVALS.md).
+- **Tool workers:** isolated execution for browser, filesystem and generated code tasks; implementation remains pending.
 - **Skill registry:** discovery metadata and reviewed skill versions. Installation and execution require separate approvals.
-- **Persistence:** durable task state, audit events, approvals and user-owned memory.
+- **Persistence:** durable task state, audit events, approvals and user-owned memory; implementation remains pending.
 
 ## Trust boundaries
 
 1. Browser/client input is untrusted.
 2. Model output is untrusted and cannot grant itself permissions.
 3. Skills and downloaded repositories are untrusted until reviewed.
-4. Worker processes are isolated from API secrets and other users' data.
+4. Worker processes must be isolated from API secrets and other users' data.
 5. Approval decisions are checked by the server at execution time; hiding a UI button is not enforcement.
+6. Capability grants and human approval identities must originate from trusted server-side policy and authentication components.
 
-## Task runtime (initial implementation)
+## Task runtime
 
-The API workspace now contains a framework-independent task orchestrator with:
+The API workspace contains a framework-independent task orchestrator with:
 - validated task and agent definitions;
 - queued/running/completed/failed/cancelled task states;
 - bounded parallel agent workers;
@@ -30,21 +32,32 @@ The API workspace now contains a framework-independent task orchestrator with:
 - per-task event history and per-agent output/error state;
 - duplicate-execution coalescing and cancellation signals.
 
-The current adapter is process-local memory storage. It is suitable for tests and single-process development only; it does not survive restarts and is not safe for multiple API replicas. A durable repository adapter and authenticated task API are required before production use. Agent handlers must honor the abort signal; hard termination requires the isolated worker layer planned for a later milestone.
+The current task repository is process-local memory storage. It is suitable for tests and single-process development only; it does not survive restarts and is not safe for multiple API replicas. Agent handlers must honor the abort signal; hard termination requires isolated workers.
+
+## Model gateway
+
+The internal gateway supports OpenAI-compatible chat completions, free-first provider selection, configurable fallback, bounded retries, timeouts, and process-local circuit breaking. Paid routing is disabled by default. See [Model Gateway](MODEL_GATEWAY.md).
+
+## Security and approval module
+
+The internal security module provides task-and-agent-scoped capability checks, action-bound approval records, expiry and cancellation, single-use atomic consumption within one process, and append-only in-memory audit events. All consequential handlers must be invoked through `SecureToolExecutor`.
+
+This is not yet production-ready: grants, approvals, and audit records are in memory; there is no authenticated approval API or human UI; actor identity must be supplied by a trusted authentication adapter; and tool handlers still execute in-process. See [Security & Approvals](SECURITY_APPROVALS.md) for exact constraints and production gates.
 
 ## Initial API boundary
 
-The current API exposes only `GET /health`. No task execution, provider calls, filesystem tools, browser tools, or authentication endpoints are enabled in this milestone.
+The current API exposes only `GET /health`. No task execution, provider calls, filesystem tools, browser tools, or authentication/approval endpoints are exposed over HTTP. The model gateway and security modules are internal domain services pending authenticated API integration.
 
 ## Planned execution lifecycle
 
 ```text
 request -> authenticate -> create task -> plan
-        -> policy check -> approval (if required)
-        -> scoped worker -> audit result -> response
+        -> capability policy -> approval (if required)
+        -> atomic approval consume -> isolated worker
+        -> audit result -> response
 ```
 
-Every state transition will be persisted. Retries must be idempotent where practical, and approval must be bound to a specific action, arguments, task, and expiry.
+Production persistence must make state transitions and approval consumption transactional across replicas. Approval must be bound to a specific action, arguments, task, agent, tool, capability, and expiry.
 
 ## Deployment direction
 
