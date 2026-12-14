@@ -35,6 +35,6 @@ export function createWorkerRuntime(options: WorkerRuntimeOptions) {
     approvals,
     audit,
     executor,
-    shutdown: () => workers.shutdown()
+    shutdown: async () => { await session.stopAll(); await workers.shutdown(); }
   };
 }
