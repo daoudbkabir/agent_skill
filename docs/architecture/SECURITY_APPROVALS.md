@@ -35,7 +35,7 @@ The `actorId` passed to approval and audit methods must come from a verified aut
 - Approval records, capability grants, and audit events are process-local in-memory data. They are lost on restart and are not coordinated across multiple API replicas.
 - Atomic single-use enforcement is only guaranteed within one process. Production requires a transactional durable repository with compare-and-swap or row-lock semantics.
 - There is no authentication/authorization implementation or human approval UI/API yet. No actor ID is independently authenticated by these domain services.
-- Tool handlers are invoked in-process. This is not a sandbox and does not isolate untrusted code, browser sessions, filesystem access, or secrets.
+- Generic tool handlers are still invoked in-process. Milestone 5 adds worker-backed browser and filesystem adapters, but the reference child-process boundary is not a hardened sandbox and does not yet isolate a real browser engine or provide OS-level network policy.
 - The security module is not yet wired to task runtime or public tool routes. The API continues to expose only `GET /health`.
 
 ## Production integration gates

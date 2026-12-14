@@ -9,7 +9,7 @@
 - **Agent runtime:** stateful task lifecycle and delegation.
 - **Model gateway:** provider adapters, quota accounting, retries and fallback. Paid routes disabled unless explicitly enabled by the operator.
 - **Security and approval module:** task-scoped capabilities, action-bound human approvals, single-use consumption, and audit events. See [Security & Approvals](SECURITY_APPROVALS.md).
-- **Tool workers:** isolated execution for browser, filesystem and generated code tasks; implementation remains pending.
+- **Tool workers:** internal child-process execution for constrained browser and filesystem operations; generated-code execution remains disabled. See [Workers, Browser, and Workspace](WORKERS_BROWSER_WORKSPACE.md).
 - **Skill registry:** discovery metadata and reviewed skill versions. Installation and execution require separate approvals.
 - **Persistence:** durable task state, audit events, approvals and user-owned memory; implementation remains pending.
 
@@ -47,6 +47,8 @@ This is not yet production-ready: grants, approvals, and audit records are in me
 ## Initial API boundary
 
 The current API exposes only `GET /health`. No task execution, provider calls, filesystem tools, browser tools, or authentication/approval endpoints are exposed over HTTP. The model gateway and security modules are internal domain services pending authenticated API integration.
+
+Milestone 5 adds an internal worker manager, task workspace boundary, and browser-worker façade. These are not a hardened container sandbox, do not provide a real browser engine yet, and remain unavailable through unauthenticated HTTP routes.
 
 ## Planned execution lifecycle
 
