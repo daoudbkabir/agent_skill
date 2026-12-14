@@ -32,6 +32,6 @@ export function registerBrowserTools(executor: SecureToolExecutor, manager: Work
   executor.registerTool(BROWSER_TOOL_IDS.navigate, async (args, context) => new BrowserWorker(manager, browserOptions(context.taskId, context.signal)).navigate(String(args.url ?? "")));
   executor.registerTool(BROWSER_TOOL_IDS.inspect, async (_args, context) => new BrowserWorker(manager, browserOptions(context.taskId, context.signal)).inspect());
   executor.registerTool(BROWSER_TOOL_IDS.screenshot, async (_args, context) => new BrowserWorker(manager, browserOptions(context.taskId, context.signal)).screenshot());
-  executor.registerTool(BROWSER_TOOL_IDS.form, async (args, context) => new BrowserWorker(manager, browserOptions(context.taskId, context.signal)).fillForm((args.fields ?? {}) as Record<string, string>));
+  executor.registerTool(BROWSER_TOOL_IDS.form, async (args, context) => new BrowserWorker(manager, browserOptions(context.taskId, context.signal)).fillForm((args.fields ?? {}) as Record<string, string>), "browser.submit");
   executor.registerTool(BROWSER_TOOL_IDS.download, async (args, context) => new BrowserWorker(manager, browserOptions(context.taskId, context.signal)).download(String(args.url ?? "")));
 }
