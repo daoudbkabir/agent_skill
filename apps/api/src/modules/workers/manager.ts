@@ -76,6 +76,7 @@ export class WorkerManager {
   async shutdown(): Promise<void> { for (const workerId of [...this.workers.keys()]) await this.terminateWorker(workerId, new WorkerError("Worker manager shut down.", "WORKER_CANCELLED")); this.queues.clear(); this.workspaces.clear(); this.workspaceOwners.clear(); }
   health(): { activeWorkers: number; assignments: number; maxWorkers: number } { return { activeWorkers: this.workers.size, assignments: this.assignments.size, maxWorkers: this.maxWorkers }; }
   hasTaskWorker(taskId: string): boolean { return this.assignments.has(taskId); }
+  hasAssignedWorkspace(taskId: string): boolean { return this.workspaces.has(taskId); }
 
   private spawn(workerId: string, taskId: string, workspace?: string): ManagedWorker {
     let resolveReady!: () => void; let rejectReady!: (error: Error) => void; let resolveExited!: () => void;
