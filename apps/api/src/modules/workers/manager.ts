@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WorkerRequestSchema, encodeFrame, parseFrames, type WorkerOperation, type WorkerResponse } from "./protocol.js";
 
-const FILESYSTEM_OPERATIONS = new Set<WorkerOperation>(["filesystem.read", "filesystem.write", "filesystem.list"]);
+const FILESYSTEM_OPERATIONS = new Set<WorkerOperation>(["filesystem.read", "filesystem.write", "filesystem.list", "browser.download"]);
 
 export class WorkerError extends Error {
   constructor(message: string, readonly code: "WORKER_TIMEOUT" | "WORKER_CANCELLED" | "WORKER_LIMIT" | "WORKER_CRASHED" | "WORKER_PROTOCOL" | "WORKER_IO" | "WORKER_NOT_READY" | "WORKSPACE_NOT_ASSIGNED") { super(message); this.name = "WorkerError"; }
