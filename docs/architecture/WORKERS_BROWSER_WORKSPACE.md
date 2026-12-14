@@ -4,6 +4,8 @@
 
 ## Worker architecture
 
+`createWorkerRuntime()` is the composition root for the internal runtime. It creates the worker manager, workspace manager/session, capability policy, approval service, audit log, and secure executor, then registers workspace and browser tools with their exact required capabilities. Callers must still grant task/agent-scoped capabilities before execution; the factory does not grant permissions automatically.
+
 `WorkerManager` owns short-lived child processes. A task is assigned to one worker at a time; repeated operations for the same task reuse that worker, while different tasks receive separate processes. Requests and responses use newline-delimited JSON frames validated with Zod. The manager enforces a worker-count limit, readiness before dispatch, per-operation timeout, cancellation by process termination, a V8 old-space limit, and a protocol-frame limit. Filesystem and browser operations for one task are serialized through a per-task queue; task generation changes reject queued work during cancellation or termination. Child exit, protocol errors, stdin failures, and failed operations reject pending requests and remove the task assignment so a later operation can recover with a fresh worker.
 
 The child worker exposes an allowlisted operation set: echo/sleep for lifecycle tests, constrained workspace file operations, and a real Playwright Chromium browser session. It does not evaluate generated JavaScript, load arbitrary modules, inherit the application environment wholesale, or receive provider credentials. Only the minimal PATH, workspace path, file limit, Chromium path, HOME, and TMPDIR values are passed. The API process dispatches to the manager; it does not execute generated code directly.
