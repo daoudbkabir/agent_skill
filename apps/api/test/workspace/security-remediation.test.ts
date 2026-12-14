@@ -112,3 +112,44 @@ test("worker crash clears stale assignment and restart receives a fresh workspac
   assert.notEqual(first, second);
   assert.deepEqual(await workers.run({ taskId: "task-a", operation: "filesystem.write", input: { path: "restart.txt", content: "fresh" } }), { path: "restart.txt", bytes: 5 });
 });
+
+
+test("WorkspaceManager read/write/list reject symlink components without following them", async () => {
+  const { workspaces, session } = await setup();
+  const workspace = await session.startTask("task-a");
+  const outsideDir = join(workspace, "..", "outside-parent");
+  await mkdir(outsideDir);
+  await writeFile(join(outsideDir, "secret.txt"), "outside-secret");
+  await symlink(outsideDir, join(workspace, "linked-parent"));
+  await assert.rejects(() => workspaces.read(workspace, "linked-parent/secret.txt"));
+  await assert.rejects(() => workspaces.write(workspace, "linked-parent/new.txt", "blocked"));
+  await assert.rejects(() => workspaces.list(workspace, "linked-parent"));
+  await symlink(join(outsideDir, "secret.txt"), join(workspace, "linked-file.txt"));
+  await assert.rejects(() => workspaces.read(workspace, "linked-file.txt"));
+  assert.equal(await (await import("node:fs/promises")).readFile(join(outsideDir, "secret.txt"), "utf8"), "outside-secret");
+});
+
+test("worker filesystem listing handles workspace root and requested nested directory", async () => {
+  const { workspaces, workers, session } = await setup();
+  const workspace = await session.startTask("task-list");
+  await workspaces.write(workspace, "nested/inside.txt", "hello");
+  const root = await workers.run({ taskId: "task-list", operation: "filesystem.list", input: { path: "." } });
+  assert.deepEqual(root, [{ name: "nested", type: "directory" }]);
+  const nested = await workers.run({ taskId: "task-list", operation: "filesystem.list", input: { path: "nested" } });
+  assert.deepEqual(nested, [{ name: "inside.txt", type: "file" }]);
+});
+
+test("concurrent workspace starts are idempotent and start/stop transitions serialize", async () => {
+  const { workspaces, session } = await setup();
+  const [first, second, third] = await Promise.all([
+    session.startTask("task-race"),
+    session.startTask("task-race"),
+    session.startTask("task-race")
+  ]);
+  assert.equal(first, second);
+  assert.equal(second, third);
+  await Promise.all([session.stopTask("task-race"), session.stopTask("task-race")]);
+  assert.equal(workspaces.hasTask("task-race"), false);
+  const restarted = await session.startTask("task-race");
+  assert.notEqual(restarted, first);
+});
