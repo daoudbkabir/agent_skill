@@ -151,7 +151,7 @@ export class WorkspaceManager {
     this.assertManaged(workspace);
     const names = relativePath === "." || relativePath === "" ? [] : this.pathParts(relativePath, true);
     const handles = [await this.openWorkspace(workspace)];
-    let directory = handles[0];
+    let directory = handles[0]!;
     try {
       for (const name of names) {
         const next = await open(`/proc/self/fd/${directory.fd}/${name}`, DIRECTORY_FLAGS);
@@ -216,7 +216,7 @@ export class WorkspaceManager {
 
   private async openParent(workspace: string, names: string[], createParents: boolean) {
     const handles = [await this.openWorkspace(workspace)];
-    let parent = handles[0];
+    let parent = handles[0]!;
     try {
       for (const name of names.slice(0, -1)) {
         const target = `/proc/self/fd/${parent.fd}/${name}`;
