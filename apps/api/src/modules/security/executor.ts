@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { ApprovalService } from "./approvals.js";
 import { digestToolAction } from "./action-digest.js";
 import { CapabilityPolicy } from "./capabilities.js";
@@ -60,12 +59,13 @@ export class SecureToolExecutor {
   }
 
   async requestApproval(actionInput: ToolAction, actorId: string, ttlMs?: number): Promise<ApprovalRecord> {
+    this.assertActor(actorId);
     const action = ToolActionSchema.parse(actionInput);
     const digest = digestToolAction(action);
     try {
       this.capabilities.assertAllowed(action);
     } catch (error) {
-      await this.writeAudit(action, actorId, "blocked", null, error instanceof Error ? error.message : "Capability denied.", digest);
+      await this.writeAudit(action, actorId, "blocked", null, "Capability policy denied the approval request.", digest);
       throw error;
     }
     if (!this.approvalPolicy.requiresApproval(action)) {
@@ -78,23 +78,24 @@ export class SecureToolExecutor {
 
   async approve(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     const approval = await this.approvals.approve(approvalId, actorId, reason);
-    await this.writeAuditFromApproval(approval, actorId, "approved", reason);
+    await this.writeAuditFromApproval(approval, actorId, "approved", "Approval decision recorded.");
     return approval;
   }
 
   async reject(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     const approval = await this.approvals.reject(approvalId, actorId, reason);
-    await this.writeAuditFromApproval(approval, actorId, "rejected", reason);
+    await this.writeAuditFromApproval(approval, actorId, "rejected", "Approval decision recorded.");
     return approval;
   }
 
   async cancelApproval(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     const approval = await this.approvals.cancel(approvalId, actorId, reason);
-    await this.writeAuditFromApproval(approval, actorId, "blocked", reason ?? "Approval cancelled.");
+    await this.writeAuditFromApproval(approval, actorId, "blocked", "Approval request cancelled.");
     return approval;
   }
 
   async execute<T = unknown>(request: ToolExecutionRequest): Promise<T> {
+    this.assertActor(request.actorId);
     const action = ToolActionSchema.parse(request.action);
     const digest = digestToolAction(action);
     const handler = this.handlers.get(action.toolId);
@@ -106,7 +107,7 @@ export class SecureToolExecutor {
     try {
       this.capabilities.assertAllowed(action);
     } catch (error) {
-      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, error instanceof Error ? error.message : "Capability denied.", digest);
+      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Capability policy denied tool execution.", digest);
       throw error;
     }
 
@@ -119,10 +120,10 @@ export class SecureToolExecutor {
       }
       try {
         consumedApproval = await this.approvals.consume(request.approvalId, action);
-        await this.writeAudit(action, request.actorId, "approved", consumedApproval.id, "Single-use approval consumed immediately before execution.", digest);
+        await this.writeAudit(action, request.actorId, "approved", consumedApproval.id, "Single-use approval consumed.", digest);
       } catch (error) {
         const outcome = error instanceof SecurityError && error.code === "APPROVAL_EXPIRED" ? "expired" : "blocked";
-        await this.writeAudit(action, request.actorId, outcome, request.approvalId, error instanceof Error ? error.message : "Approval validation failed.", digest);
+        await this.writeAudit(action, request.actorId, outcome, request.approvalId, "Approval validation failed.", digest);
         throw error;
       }
     } else if (request.approvalId) {
@@ -137,13 +138,28 @@ export class SecureToolExecutor {
       ...(request.signal ? { signal: request.signal } : {})
     };
     try {
+      // Re-check after asynchronous approval handling and immediately before dispatch.
+      this.capabilities.assertAllowed(action);
+      if (request.signal?.aborted) throw new Error("Tool execution was cancelled before dispatch.");
       const result = await handler(action.arguments, context) as T;
       await this.writeAudit(action, request.actorId, "executed", consumedApproval?.id ?? null, "Tool execution completed.", digest);
       return result;
     } catch (error) {
-      await this.writeAudit(action, request.actorId, "failed", consumedApproval?.id ?? null, error instanceof Error ? error.message : "Tool execution failed.", digest);
+      const permissionDenied = error instanceof SecurityError && error.code === "CAPABILITY_DENIED";
+      await this.writeAudit(
+        action,
+        request.actorId,
+        permissionDenied ? "blocked" : "failed",
+        consumedApproval?.id ?? null,
+        permissionDenied ? "Capability was revoked before tool dispatch." : "Tool execution failed or was cancelled.",
+        digest
+      );
       throw error;
     }
+  }
+
+  private assertActor(actorId: string): void {
+    if (!actorId.trim()) throw new Error("A trusted actor identity is required.");
   }
 
   private async writeAudit(
