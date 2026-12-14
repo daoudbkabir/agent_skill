@@ -11,7 +11,8 @@ export interface WorkerRuntimeOptions extends Omit<WorkerManagerOptions, "worksp
 export function createWorkerRuntime(options: WorkerRuntimeOptions) {
   if (!options.workspaceRoot.trim()) throw new Error("A dedicated workspace root is required.");
 
-  const workers = new WorkerManager({ ...options, workspaceRoot: options.workspaceRoot });
+  const { maxWorkspaceFiles, ...workerOptions } = options;
+  const workers = new WorkerManager({ ...workerOptions, workspaceRoot: options.workspaceRoot });
   const workspaces = new WorkspaceManager({
     rootDir: options.workspaceRoot,
     ...(options.maxFileBytes === undefined ? {} : { maxFileBytes: options.maxFileBytes }),
