@@ -108,31 +108,41 @@ async function browserFill(fields) {
 }
 async function browserDownload(raw) {
   let target = await checkedUrl(raw);
-  const request = browserContext ? browserContext.request : await (await ensureBrowserPage()).context().request;
   let response;
   for (let redirects = 0; redirects <= 5; redirects++) {
-    response = await request.get(target, { maxRedirects: 0, timeout: 15000 });
-    if (![301, 302, 303, 307, 308].includes(response.status())) break;
-    const location = response.headers()["location"];
-    await response.dispose();
+    response = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(15000) });
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get("location");
+    await response.body?.cancel().catch(() => undefined);
     if (!location || redirects === 5) throw new Error("Download redirect limit exceeded or Location header missing.");
     target = await checkedUrl(new URL(location, target).href);
   }
-  if (!response || !response.ok()) {
-    const status = response?.status() ?? 0;
-    await response?.dispose();
-    throw new Error("Download request failed with HTTP status " + status + ".");
+  if (!response || !response.ok) throw new Error("Download request failed with HTTP status " + (response?.status ?? 0) + ".");
+  const declared = Number(response.headers.get("content-length") || 0);
+  if (declared > maxFileBytes) { await response.body?.cancel(); throw new Error("Download exceeds the workspace size limit."); }
+  const chunks = [];
+  let total = 0;
+  if (response.body) {
+    const reader = response.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxFileBytes) {
+          await reader.cancel();
+          throw new Error("Download exceeds the workspace size limit.");
+        }
+        chunks.push(Buffer.from(value));
+      }
+    } finally { reader.releaseLock(); }
   }
-  const headers = response.headers();
-  const declared = Number(headers["content-length"] || 0);
-  if (declared > maxFileBytes) { await response.dispose(); throw new Error("Download exceeds the workspace size limit."); }
-  const disposition = headers["content-disposition"] || "";
-  const data = await response.body();
-  await response.dispose();
-  if (data.byteLength > maxFileBytes) throw new Error("Download exceeds the workspace size limit.");
-  const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
+  const data = Buffer.concat(chunks, total);
+  const disposition = response.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename\\*?=(?:UTF-8''|")?([^";]+)/i);
   const urlName = new URL(target).pathname.split("/").filter(Boolean).at(-1);
-  let name = decodeURIComponent((match?.[1] || urlName || "download.bin").replace(/"/g, ""));
+  let name = match?.[1] || urlName || "download.bin";
+  try { name = decodeURIComponent(name.replace(/"/g, "")); } catch { name = "download.bin"; }
   name = name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "download.bin";
   const saved = await writeFileSafe("downloads/" + name, data);
   return { downloaded: true, path: saved.path, bytes: saved.bytes, url: target };
