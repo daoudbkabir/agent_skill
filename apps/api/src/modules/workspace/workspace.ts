@@ -111,7 +111,7 @@ export class WorkspaceManager {
     let file: Awaited<ReturnType<typeof open>> | undefined;
     try {
       const target = `/proc/self/fd/${parent.fd}/${names[names.length - 1]}`;
-      file = await open(target, constants.O_WRONLY | constants.O_CREAT | (NO_FOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
+      file = await this.openDescriptor(target, constants.O_WRONLY | constants.O_CREAT | (NO_FOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), 0o600);
       const info = await file.stat();
       if (!info.isFile()) throw new WorkspaceSecurityError("Only regular files may be written.", "INVALID_PATH");
       await file.truncate(0);
@@ -128,7 +128,7 @@ export class WorkspaceManager {
     const { handles, parent } = await this.openParent(workspace, names, false);
     let file: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      file = await open(`/proc/self/fd/${parent.fd}/${names[names.length - 1]}`, constants.O_RDONLY | (NO_FOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      file = await this.openDescriptor(`/proc/self/fd/${parent.fd}/${names[names.length - 1]}`, constants.O_RDONLY | (NO_FOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
       const info = await file.stat();
       if (!info.isFile()) throw new WorkspaceSecurityError("Only regular files may be read.", "INVALID_PATH");
       if (info.size > this.maxFileBytes) throw new WorkspaceSecurityError("File exceeds the workspace size limit.", "FILE_TOO_LARGE");
@@ -154,7 +154,7 @@ export class WorkspaceManager {
     let directory = handles[0]!;
     try {
       for (const name of names) {
-        const next = await open(`/proc/self/fd/${directory.fd}/${name}`, DIRECTORY_FLAGS);
+        const next = await this.openDescriptor(`/proc/self/fd/${directory.fd}/${name}`, DIRECTORY_FLAGS);
         if (!(await next.stat()).isDirectory()) {
           await next.close();
           throw new WorkspaceSecurityError("Only workspace directories may be listed.", "INVALID_PATH");
@@ -168,7 +168,7 @@ export class WorkspaceManager {
       for (const entry of entries) {
         if (entry.isSymbolicLink()) throw new WorkspaceSecurityError("Symbolic links are not allowed in workspace listings.", "INVALID_PATH");
         const flags = entry.isDirectory() ? DIRECTORY_FLAGS : constants.O_RDONLY | (NO_FOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-        const child = await open(`/proc/self/fd/${directory.fd}/${entry.name}`, flags);
+        const child = await this.openDescriptor(`/proc/self/fd/${directory.fd}/${entry.name}`, flags);
         try {
           const info = await child.stat();
           if (entry.isDirectory() ? !info.isDirectory() : !info.isFile()) throw new WorkspaceSecurityError("Only regular files and directories may be listed.", "INVALID_PATH");
@@ -189,7 +189,7 @@ export class WorkspaceManager {
     }
     const canonical = await realpath(this.rootDir);
     if (canonical !== this.rootDir) throw new WorkspaceSecurityError("Workspace root must be a canonical, non-symlink path.", "PATH_OUTSIDE_WORKSPACE");
-    const root = await open(this.rootDir, DIRECTORY_FLAGS);
+    const root = await this.openDescriptor(this.rootDir, DIRECTORY_FLAGS);
     if (!(await root.stat()).isDirectory()) {
       await root.close();
       throw new WorkspaceSecurityError("Workspace root is not a directory.", "INVALID_PATH");
@@ -203,7 +203,7 @@ export class WorkspaceManager {
     try {
       const name = relative(this.rootDir, resolve(workspace));
       if (!name || name.includes(sep) || name === "..") throw new WorkspaceSecurityError("Invalid managed workspace path.", "PATH_OUTSIDE_WORKSPACE");
-      const handle = await open(`/proc/self/fd/${root.fd}/${name}`, DIRECTORY_FLAGS);
+      const handle = await this.openDescriptor(`/proc/self/fd/${root.fd}/${name}`, DIRECTORY_FLAGS);
       if (!(await handle.stat()).isDirectory()) {
         await handle.close();
         throw new WorkspaceSecurityError("Workspace is not a directory.", "INVALID_PATH");
@@ -221,7 +221,7 @@ export class WorkspaceManager {
       for (const name of names.slice(0, -1)) {
         const target = `/proc/self/fd/${parent.fd}/${name}`;
         if (createParents) await mkdir(target, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
-        const next = await open(target, DIRECTORY_FLAGS);
+        const next = await this.openDescriptor(target, DIRECTORY_FLAGS);
         if (!(await next.stat()).isDirectory()) {
           await next.close();
           throw new WorkspaceSecurityError("Workspace path component is not a directory.", "INVALID_PATH");
@@ -244,6 +244,17 @@ export class WorkspaceManager {
     if (allowDot && names.length === 1 && names[0] === ".") return [];
     if (names.some((name) => !name || name === "." || name === "..")) throw new WorkspaceSecurityError("Workspace path escapes its root or is malformed.", "PATH_OUTSIDE_WORKSPACE");
     return names;
+  }
+
+  private async openDescriptor(path: string, flags: number, mode?: number) {
+    try {
+      return mode === undefined ? await open(path, flags) : await open(path, flags, mode);
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String((error as NodeJS.ErrnoException).code) : "";
+      if (code === "ELOOP") throw new WorkspaceSecurityError("Symbolic links are not allowed in workspace paths.", "PATH_OUTSIDE_WORKSPACE");
+      if (code === "ENOTDIR") throw new WorkspaceSecurityError("Workspace path component is not a directory.", "INVALID_PATH");
+      throw error;
+    }
   }
 
   private async closeHandles(handles: Array<Awaited<ReturnType<typeof open>>>): Promise<void> {
