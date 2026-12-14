@@ -1,20 +1,14 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { constants } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 export class WorkspaceSecurityError extends Error {
-  constructor(message: string, readonly code: "PATH_OUTSIDE_WORKSPACE" | "FILE_TOO_LARGE" | "INVALID_PATH" | "WORKSPACE_NOT_FOUND") {
+  constructor(message: string, readonly code: "PATH_OUTSIDE_WORKSPACE" | "FILE_TOO_LARGE" | "INVALID_PATH" | "WORKSPACE_NOT_FOUND" | "TASK_NOT_ASSIGNED") {
     super(message);
     this.name = "WorkspaceSecurityError";
   }
 }
 
-export interface WorkspaceOptions {
-  rootDir: string;
-  maxFileBytes?: number;
-  maxFiles?: number;
-}
-
+export interface WorkspaceOptions { rootDir: string; maxFileBytes?: number; maxFiles?: number; }
 export interface WorkspaceEntry { name: string; type: "file" | "directory"; size: number; }
 
 export class WorkspaceManager {
@@ -22,6 +16,7 @@ export class WorkspaceManager {
   private readonly maxFileBytes: number;
   private readonly maxFiles: number;
   private readonly workspaces = new Set<string>();
+  private readonly taskWorkspaces = new Map<string, string>();
 
   constructor(options: WorkspaceOptions) {
     this.rootDir = resolve(options.rootDir);
@@ -32,22 +27,45 @@ export class WorkspaceManager {
   }
 
   async create(taskId: string): Promise<string> {
-    if (!/^[a-zA-Z0-9._-]{1,128}$/.test(taskId)) throw new WorkspaceSecurityError("Invalid task identifier.", "INVALID_PATH");
+    this.validateTaskId(taskId);
+    if (this.taskWorkspaces.has(taskId)) throw new WorkspaceSecurityError("Task already has a workspace.", "TASK_NOT_ASSIGNED");
     await mkdir(this.rootDir, { recursive: true, mode: 0o700 });
-    const workspace = await mkdtemp(join(this.rootDir, `${taskId}-`));
-    this.workspaces.add(resolve(workspace));
+    const workspace = resolve(await mkdtemp(resolve(this.rootDir, `${taskId}-`)));
+    this.assertInsideRoot(workspace);
+    this.workspaces.add(workspace);
+    this.taskWorkspaces.set(taskId, workspace);
     return workspace;
+  }
+
+  workspaceForTask(taskId: string): string {
+    const workspace = this.taskWorkspaces.get(taskId);
+    if (!workspace) throw new WorkspaceSecurityError("The task has no server-assigned workspace.", "TASK_NOT_ASSIGNED");
+    this.assertManaged(workspace);
+    return workspace;
+  }
+
+  hasTask(taskId: string): boolean { return this.taskWorkspaces.has(taskId); }
+
+  async cleanupTask(taskId: string): Promise<void> {
+    const workspace = this.taskWorkspaces.get(taskId);
+    if (!workspace) return;
+    await this.cleanup(workspace);
+    this.taskWorkspaces.delete(taskId);
   }
 
   async cleanup(workspace: string): Promise<void> {
     const safe = resolve(workspace);
-    if (!this.workspaces.has(safe)) throw new WorkspaceSecurityError("Workspace is not managed by this instance.", "WORKSPACE_NOT_FOUND");
+    this.assertManaged(safe);
+    this.assertInsideRoot(safe);
     this.workspaces.delete(safe);
+    for (const [taskId, assigned] of this.taskWorkspaces) if (assigned === safe) this.taskWorkspaces.delete(taskId);
     await rm(safe, { recursive: true, force: true });
   }
 
   assertManaged(workspace: string): void {
-    if (!this.workspaces.has(resolve(workspace))) throw new WorkspaceSecurityError("Workspace is not managed by this instance.", "WORKSPACE_NOT_FOUND");
+    const safe = resolve(workspace);
+    if (!this.workspaces.has(safe)) throw new WorkspaceSecurityError("Workspace is not managed by this instance.", "WORKSPACE_NOT_FOUND");
+    this.assertInsideRoot(safe);
   }
 
   resolvePath(workspace: string, relativePath: string): string {
@@ -55,17 +73,18 @@ export class WorkspaceManager {
     if (!relativePath || relativePath.includes("\0")) throw new WorkspaceSecurityError("Invalid workspace path.", "INVALID_PATH");
     const base = resolve(workspace);
     const candidate = resolve(base, relativePath);
-    const escaped = candidate !== base && !candidate.startsWith(`${base}${sep}`);
-    if (escaped) throw new WorkspaceSecurityError("Path escapes the task workspace.", "PATH_OUTSIDE_WORKSPACE");
+    if (!this.isInside(base, candidate)) throw new WorkspaceSecurityError("Path escapes the task workspace.", "PATH_OUTSIDE_WORKSPACE");
     return candidate;
   }
 
   async write(workspace: string, relativePath: string, content: string | Uint8Array): Promise<{ path: string; bytes: number }> {
     const path = this.resolvePath(workspace, relativePath);
-    const data = typeof content === "string" ? Buffer.from(content) : Buffer.from(content);
+    const data = Buffer.from(content);
     if (data.byteLength > this.maxFileBytes) throw new WorkspaceSecurityError("File exceeds the workspace size limit.", "FILE_TOO_LARGE");
     const parent = resolve(path, "..");
     await mkdir(parent, { recursive: true, mode: 0o700 });
+    const parentReal = await realpath(parent);
+    if (!this.isInside(await realpath(workspace), parentReal)) throw new WorkspaceSecurityError("Parent path escapes the task workspace.", "PATH_OUTSIDE_WORKSPACE");
     await writeFile(path, data, { mode: 0o600, flag: "w" });
     return { path: relative(workspace, path), bytes: data.byteLength };
   }
@@ -83,7 +102,7 @@ export class WorkspaceManager {
     const entries = await readdir(path, { withFileTypes: true });
     if (entries.length > this.maxFiles) throw new WorkspaceSecurityError("Workspace file count exceeds the limit.", "FILE_TOO_LARGE");
     return Promise.all(entries.map(async (entry) => {
-      const entryPath = join(path, entry.name);
+      const entryPath = resolve(path, entry.name);
       const info = await stat(entryPath);
       return { name: relative(workspace, entryPath), type: entry.isDirectory() ? "directory" : "file", size: info.size } satisfies WorkspaceEntry;
     }));
@@ -93,8 +112,21 @@ export class WorkspaceManager {
     const path = this.resolvePath(workspace, relativePath);
     const base = await realpath(workspace);
     const actual = await realpath(path).catch(() => { throw new WorkspaceSecurityError("Workspace path does not exist.", "INVALID_PATH"); });
-    const escaped = actual !== base && !actual.startsWith(`${base}${sep}`);
-    if (escaped) throw new WorkspaceSecurityError("Symlink resolves outside the task workspace.", "PATH_OUTSIDE_WORKSPACE");
+    if (!this.isInside(base, actual)) throw new WorkspaceSecurityError("Symlink resolves outside the task workspace.", "PATH_OUTSIDE_WORKSPACE");
     return actual;
+  }
+
+  private assertInsideRoot(path: string): void {
+    if (!this.isInside(this.rootDir, resolve(path))) throw new WorkspaceSecurityError("Workspace is outside its configured root.", "PATH_OUTSIDE_WORKSPACE");
+  }
+
+  private isInside(base: string, candidate: string): boolean {
+    const root = resolve(base);
+    const target = resolve(candidate);
+    return target === root || target.startsWith(`${root}${sep}`);
+  }
+
+  private validateTaskId(taskId: string): void {
+    if (!/^[a-zA-Z0-9._-]{1,128}$/.test(taskId)) throw new WorkspaceSecurityError("Invalid task identifier.", "INVALID_PATH");
   }
 }
