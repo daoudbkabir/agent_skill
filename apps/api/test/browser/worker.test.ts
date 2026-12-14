@@ -11,6 +11,7 @@ function setup() {
   const capabilities = new CapabilityPolicy();
   capabilities.grant({ taskId: "browser-task", agentId: "agent", capability: "browser.navigate", grantedBy: "server-policy" });
   capabilities.grant({ taskId: "browser-task", agentId: "agent", capability: "browser.inspect", grantedBy: "server-policy" });
+  capabilities.grant({ taskId: "browser-task", agentId: "agent", capability: "browser.screenshot", grantedBy: "server-policy" });
   const audit = new InMemoryAuditLog();
   const executor = new SecureToolExecutor(capabilities, new ApprovalService(new InMemoryApprovalRepository()), audit);
   registerBrowserTools(executor, manager);
@@ -24,7 +25,7 @@ test("browser actions execute in a worker and are audit logged", async () => {
   assert.deepEqual(result, { url: "about:blank", title: "", status: null });
   const inspect = await executor.execute({ action: { ...navigate, toolId: BROWSER_TOOL_IDS.inspect, capability: "browser.inspect", arguments: {} }, actorId: "agent" });
   assert.equal((inspect as { url: string }).url, "about:blank");
-  const screenshot = await executor.execute({ action: { ...navigate, toolId: BROWSER_TOOL_IDS.screenshot, capability: "browser.inspect", arguments: {} }, actorId: "agent" });
+  const screenshot = await executor.execute({ action: { ...navigate, toolId: BROWSER_TOOL_IDS.screenshot, capability: "browser.screenshot", arguments: {} }, actorId: "agent" });
   assert.equal((screenshot as { mimeType: string }).mimeType, "image/jpeg");
   assert.equal(typeof (screenshot as { data: string }).data, "string");
   assert.equal((await audit.list({ taskId: "browser-task" })).at(-1)?.outcome, "executed");
