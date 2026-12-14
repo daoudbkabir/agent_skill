@@ -9,6 +9,8 @@ An open-source, approval-first AI agent workspace. The project is being develope
 - npm workspaces monorepo
 - Shared TypeScript configuration
 - Fastify API with validated environment configuration
+- Stateful task orchestration core with bounded parallel agent execution
+- Task lifecycle, cancellation, shared context, and event history
 - Health endpoint and API test
 - React + Vite frontend shell
 - Shared Zod contract package
