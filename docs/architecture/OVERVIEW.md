@@ -20,6 +20,18 @@
 4. Worker processes are isolated from API secrets and other users' data.
 5. Approval decisions are checked by the server at execution time; hiding a UI button is not enforcement.
 
+## Task runtime (initial implementation)
+
+The API workspace now contains a framework-independent task orchestrator with:
+- validated task and agent definitions;
+- queued/running/completed/failed/cancelled task states;
+- bounded parallel agent workers;
+- shared string context with atomic repository updates;
+- per-task event history and per-agent output/error state;
+- duplicate-execution coalescing and cancellation signals.
+
+The current adapter is process-local memory storage. It is suitable for tests and single-process development only; it does not survive restarts and is not safe for multiple API replicas. A durable repository adapter and authenticated task API are required before production use. Agent handlers must honor the abort signal; hard termination requires the isolated worker layer planned for a later milestone.
+
 ## Initial API boundary
 
 The current API exposes only `GET /health`. No task execution, provider calls, filesystem tools, browser tools, or authentication endpoints are enabled in this milestone.
