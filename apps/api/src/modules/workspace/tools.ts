@@ -10,12 +10,12 @@ export class WorkspaceWorkerSession {
   async startTask(taskId: string): Promise<string> {
     return this.withTaskLock(taskId, async () => {
       // An already assigned workspace is idempotent. Do not attempt to register/assign it twice.
-      if (this.workspaces.hasTask(taskId) && this.workers.hasTaskWorker(taskId)) {
+      if (this.workspaces.hasTask(taskId) && this.workers.hasAssignedWorkspace(taskId)) {
         return this.workspaces.workspaceForTask(taskId);
       }
 
       // Recover stale partial lifecycle state before creating a new workspace.
-      if (this.workers.hasTaskWorker(taskId)) await this.workers.terminateTask(taskId);
+      if (this.workers.hasAssignedWorkspace(taskId) || this.workers.hasTaskWorker(taskId)) await this.workers.terminateTask(taskId);
       if (this.workspaces.hasTask(taskId)) await this.workspaces.cleanupTask(taskId);
 
       const workspace = await this.workspaces.create(taskId);
