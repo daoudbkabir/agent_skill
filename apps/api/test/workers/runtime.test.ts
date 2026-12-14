@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -21,8 +21,8 @@ test("composed worker runtime securely wires workspace tools through the executo
 
   const taskId = "runtime-task";
   const agentId = "runtime-agent";
-  const workspace = await runtime.session.startTask(taskId);
-  assert.equal(runtime.workspaces.workspaceForTask(taskId), workspace);
+  await runtime.session.startTask(taskId);
+  assert.equal((await readdir(workspaceRoot)).length, 1);
 
   for (const capability of ["filesystem.read", "filesystem.write", "filesystem.list"]) {
     runtime.capabilities.grant({ taskId, agentId, capability, grantedBy: "runtime-test-policy" });
@@ -55,7 +55,7 @@ test("composed worker runtime securely wires workspace tools through the executo
   assert.deepEqual(listing, [{ name: "hello.txt", type: "file" }]);
 
   await runtime.session.stopTask(taskId);
-  assert.equal(runtime.workspaces.hasTask(taskId), false);
+  assert.deepEqual(await readdir(workspaceRoot), []);
 });
 
 test("runtime shutdown terminates workers and cleans every active task workspace", async () => {
@@ -63,9 +63,8 @@ test("runtime shutdown terminates workers and cleans every active task workspace
   const runtime = createWorkerRuntime({ workspaceRoot, maxFileBytes: 256 });
   runtimes.push({ workspaceRoot, runtime });
 
-  const workspace = await runtime.session.startTask("shutdown-task");
-  assert.equal(runtime.workspaces.hasTask("shutdown-task"), true);
+  await runtime.session.startTask("shutdown-task");
+  assert.equal((await readdir(workspaceRoot)).length, 1);
   await runtime.shutdown();
-  assert.equal(runtime.workspaces.hasTask("shutdown-task"), false);
-  await assert.rejects(() => import("node:fs/promises").then(({ stat }) => stat(workspace)));
+  assert.deepEqual(await readdir(workspaceRoot), []);
 });
