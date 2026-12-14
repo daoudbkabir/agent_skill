@@ -249,7 +249,7 @@ test("rejects duplicate tool registration and unregistered tool execution", asyn
 
 test("audit records contain action digests but never raw tool arguments", async () => {
   const { executor, audit } = setup();
-  executor.registerTool("file.write", async () => "ok");
+  executor.registerTool("file.write", async () => "ok", "filesystem.write");
   const record = await executor.requestApproval(action, "agent-1");
   await executor.approve(record.id, "human-owner");
   await executor.execute({ action, actorId: "agent-1", approvalId: record.id });
