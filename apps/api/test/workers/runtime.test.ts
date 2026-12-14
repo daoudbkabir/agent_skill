@@ -24,7 +24,7 @@ test("composed worker runtime securely wires workspace tools through the executo
   await runtime.session.startTask(taskId);
   assert.equal((await readdir(workspaceRoot)).length, 1);
 
-  for (const capability of ["filesystem.read", "filesystem.write", "filesystem.list"]) {
+  for (const capability of ["filesystem.read", "filesystem.write", "filesystem.list", "browser.navigate", "browser.inspect", "browser.screenshot"]) {
     runtime.capabilities.grant({ taskId, agentId, capability, grantedBy: "runtime-test-policy" });
   }
 
@@ -53,6 +53,17 @@ test("composed worker runtime securely wires workspace tools through the executo
     actorId: agentId
   });
   assert.deepEqual(listing, [{ name: "hello.txt", type: "file" }]);
+
+  const navigation = await runtime.executor.execute({
+    action: { taskId, agentId, toolId: "browser.navigate", capability: "browser.navigate", arguments: { url: "about:blank" } },
+    actorId: agentId
+  });
+  assert.deepEqual(navigation, { url: "about:blank", title: "", status: null });
+  const screenshot = await runtime.executor.execute({
+    action: { taskId, agentId, toolId: "browser.screenshot", capability: "browser.screenshot", arguments: {} },
+    actorId: agentId
+  });
+  assert.equal((screenshot as { mimeType: string }).mimeType, "image/jpeg");
 
   await runtime.session.stopTask(taskId);
   assert.deepEqual(await readdir(workspaceRoot), []);
