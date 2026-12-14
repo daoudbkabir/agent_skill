@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { CapabilitySchema, SecurityError, type CapabilityGrant, type ToolAction } from "./types.js";
 
 export class CapabilityPolicy {
