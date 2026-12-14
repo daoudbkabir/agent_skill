@@ -61,10 +61,15 @@ async function checkedUrl(raw) {
 async function ensureBrowserPage() {
   if (browserPage && !browserPage.isClosed()) return browserPage;
   browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}), args: ["--disable-dev-shm-usage"] });
-  browserContext = await browser.newContext({ acceptDownloads: true, viewport: { width: 1280, height: 800 } });
+  browserContext = await browser.newContext({ acceptDownloads: true, serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+  await browserContext.routeWebSocket("**/*", (socket) => socket.close({ code: 1008, reason: "WebSocket access is disabled by worker policy." }));
   await browserContext.route("**/*", async (route) => {
-    try { await checkedUrl(route.request().url()); await route.continue(); }
-    catch { await route.abort("blockedbyclient"); }
+    try {
+      const request = route.request();
+      if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) throw new Error("State-changing browser requests are blocked; use an explicitly approved tool.");
+      await checkedUrl(request.url());
+      await route.continue();
+    } catch { await route.abort("blockedbyclient"); }
   });
   browserPage = await browserContext.newPage();
   return browserPage;
