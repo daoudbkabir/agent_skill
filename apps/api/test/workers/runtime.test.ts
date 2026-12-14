@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createWorkerRuntime } from "../../src/modules/workers/index.js";
+import { ApprovalRequiredError } from "../../src/modules/security/index.js";
 
 const runtimes: Array<{ workspaceRoot: string; runtime: ReturnType<typeof createWorkerRuntime> }> = [];
 afterEach(async () => {
@@ -27,10 +28,18 @@ test("composed worker runtime securely wires workspace tools through the executo
     runtime.capabilities.grant({ taskId, agentId, capability, grantedBy: "runtime-test-policy" });
   }
 
-  const write = await runtime.executor.execute({
-    action: { taskId, agentId, toolId: "filesystem.write", capability: "filesystem.write", arguments: { path: "notes/hello.txt", content: "Milestone 5 runtime" } },
-    actorId: agentId
-  });
+  const writeAction = { taskId, agentId, toolId: "filesystem.write", capability: "filesystem.write", arguments: { path: "notes/hello.txt", content: "Milestone 5 runtime" } };
+  let approvalId = "";
+  await assert.rejects(
+    () => runtime.executor.execute({ action: writeAction, actorId: agentId }),
+    (error: unknown) => {
+      if (!(error instanceof ApprovalRequiredError)) return false;
+      approvalId = error.approval.id;
+      return true;
+    }
+  );
+  await runtime.executor.approve(approvalId, "human-reviewer");
+  const write = await runtime.executor.execute({ action: writeAction, actorId: agentId, approvalId });
   assert.deepEqual(write, { path: "notes/hello.txt", bytes: 19 });
 
   const read = await runtime.executor.execute({
