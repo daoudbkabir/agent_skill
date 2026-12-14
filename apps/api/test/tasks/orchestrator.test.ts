@@ -27,7 +27,7 @@ test("creates a queued task and executes agents with the configured concurrency 
     active -= 1;
     return {
       output: `${agent.id} completed`,
-      contextUpdates: { [agent.id]: sharedContext.topic }
+      contextUpdates: { [agent.id]: sharedContext.topic ?? "" }
     };
   });
 
@@ -74,12 +74,13 @@ test("marks a task failed when an agent throws", async () => {
 test("cancels a running task and signals its active agent", async () => {
   let wasAborted = false;
   const orchestrator = new TaskOrchestrator(new InMemoryTaskRepository(), async ({ signal }) => {
-    await new Promise<never>((_resolve, reject) => {
+    await new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => {
         wasAborted = true;
-        reject(new Error("aborted"));
+        resolve();
       }, { once: true });
     });
+    return { output: "handler observed cancellation" };
   });
   const created = await orchestrator.create({ ...input, agents: [input.agents[0]!] });
   const execution = orchestrator.execute(created.id);
