@@ -8,6 +8,12 @@ export class InMemoryApprovalRepository {
 
   async create(record: ApprovalRecord): Promise<ApprovalRecord> {
     return this.write(() => {
+      const existing = [...this.records.values()].find((item) =>
+        item.actionDigest === record.actionDigest &&
+        (item.status === "pending" || item.status === "approved") &&
+        Date.parse(item.expiresAt) > Date.parse(record.requestedAt)
+      );
+      if (existing) return structuredClone(existing);
       if (this.records.has(record.id)) throw new Error("Approval ID already exists.");
       this.records.set(record.id, structuredClone(record));
       return structuredClone(record);
@@ -99,7 +105,7 @@ export class ApprovalService {
 
   async cancel(id: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     if (!actorId.trim()) throw new Error("Actor ID is required.");
-    return this.repository.transition(id, ["pending"], (record) => {
+    return this.repository.transition(id, ["pending", "approved"], (record) => {
       if (Date.parse(record.expiresAt) <= this.now().getTime()) {
         return { ...record, status: "expired", version: record.version + 1 };
       }
