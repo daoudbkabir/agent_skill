@@ -3,6 +3,7 @@ import { digestToolAction } from "./action-digest.js";
 import { CapabilityPolicy } from "./capabilities.js";
 import { InMemoryAuditLog } from "./audit.js";
 import {
+  CapabilitySchema,
   SecurityError,
   ToolActionSchema,
   type ApprovalRecord,
@@ -31,6 +32,7 @@ export class SensitiveCapabilityApprovalPolicy implements ApprovalPolicy {
   constructor(private readonly sensitiveCapabilities: ReadonlySet<string> = new Set([
     "filesystem.write",
     "browser.submit",
+    "browser.download",
     "external.publish",
     "system.execute",
     "tool.destructive"
@@ -50,7 +52,7 @@ export class ApprovalRequiredError extends SecurityError {
 }
 
 export class SecureToolExecutor {
-  private readonly handlers = new Map<string, ToolHandler>();
+  private readonly handlers = new Map<string, { handler: ToolHandler; capability: string }>();
 
   constructor(
     private readonly capabilities: CapabilityPolicy,
@@ -59,9 +61,10 @@ export class SecureToolExecutor {
     private readonly approvalPolicy: ApprovalPolicy = new SensitiveCapabilityApprovalPolicy()
   ) {}
 
-  registerTool(toolId: string, handler: ToolHandler): void {
+  registerTool(toolId: string, handler: ToolHandler, requiredCapability: string = toolId): void {
     if (!toolId.trim() || this.handlers.has(toolId)) throw new Error("Tool ID must be non-empty and unique.");
-    this.handlers.set(toolId, handler);
+    const capability = CapabilitySchema.parse(requiredCapability);
+    this.handlers.set(toolId, { handler, capability });
   }
 
   async requestApproval(actionInput: ToolAction, actorId: string, ttlMs?: number): Promise<ApprovalRecord> {
@@ -115,10 +118,14 @@ export class SecureToolExecutor {
       throw error;
     }
 
-    const handler = this.handlers.get(action.toolId);
-    if (!handler) {
+    const registration = this.handlers.get(action.toolId);
+    if (!registration) {
       await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Tool is not registered.", digest);
       throw new SecurityError("Tool is not registered.", "TOOL_NOT_FOUND");
+    }
+    if (action.capability !== registration.capability) {
+      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Action capability does not match the registered tool requirement.", digest);
+      throw new SecurityError("Action capability does not match the registered tool requirement.", "CAPABILITY_DENIED");
     }
 
     let consumedApproval: ApprovalRecord | null = null;
@@ -151,7 +158,7 @@ export class SecureToolExecutor {
       // Re-check after asynchronous approval handling and immediately before dispatch.
       this.capabilities.assertAllowed(action);
       if (request.signal?.aborted) throw new Error("Tool execution was cancelled before dispatch.");
-      const result = await handler(action.arguments, context) as T;
+      const result = await registration.handler(action.arguments, context) as T;
       await this.writeAudit(action, request.actorId, "executed", consumedApproval?.id ?? null, "Tool execution completed.", digest);
       return result;
     } catch (error) {
