@@ -49,7 +49,7 @@ export interface AuditRecord {
   toolId: string;
   capability: string;
   actionDigest: string;
-  outcome: "blocked" | "approval_required" | "approved" | "rejected" | "expired" | "executed" | "failed";
+  outcome: "blocked" | "approval_required" | "approved" | "rejected" | "expired" | "cancelled" | "executed" | "failed";
   actorId: string;
   at: string;
   approvalId: string | null;
