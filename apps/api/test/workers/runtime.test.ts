@@ -57,3 +57,15 @@ test("composed worker runtime securely wires workspace tools through the executo
   await runtime.session.stopTask(taskId);
   assert.equal(runtime.workspaces.hasTask(taskId), false);
 });
+
+test("runtime shutdown terminates workers and cleans every active task workspace", async () => {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), "agent-skill-runtime-shutdown-"));
+  const runtime = createWorkerRuntime({ workspaceRoot, maxFileBytes: 256 });
+  runtimes.push({ workspaceRoot, runtime });
+
+  const workspace = await runtime.session.startTask("shutdown-task");
+  assert.equal(runtime.workspaces.hasTask("shutdown-task"), true);
+  await runtime.shutdown();
+  assert.equal(runtime.workspaces.hasTask("shutdown-task"), false);
+  await assert.rejects(() => import("node:fs/promises").then(({ stat }) => stat(workspace)));
+});
