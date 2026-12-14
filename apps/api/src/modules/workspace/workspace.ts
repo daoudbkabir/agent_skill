@@ -63,6 +63,7 @@ export class WorkspaceManager {
   }
 
   hasTask(taskId: string): boolean { return this.taskWorkspaces.has(taskId); }
+  taskIds(): string[] { return [...this.taskWorkspaces.keys()]; }
 
   async cleanupTask(taskId: string): Promise<void> {
     const workspace = this.taskWorkspaces.get(taskId);
