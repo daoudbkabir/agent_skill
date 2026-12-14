@@ -23,6 +23,11 @@ export interface ApprovalPolicy {
 }
 
 export class SensitiveCapabilityApprovalPolicy implements ApprovalPolicy {
+  private readonly sensitiveVerbs = new Set([
+    "write", "delete", "remove", "overwrite", "execute", "publish", "submit",
+    "send", "purchase", "transfer", "install", "deploy", "share", "destructive"
+  ]);
+
   constructor(private readonly sensitiveCapabilities: ReadonlySet<string> = new Set([
     "filesystem.write",
     "browser.submit",
@@ -32,7 +37,8 @@ export class SensitiveCapabilityApprovalPolicy implements ApprovalPolicy {
   ])) {}
 
   requiresApproval(action: ToolAction): boolean {
-    return this.sensitiveCapabilities.has(action.capability);
+    if (this.sensitiveCapabilities.has(action.capability)) return true;
+    return action.capability.split(/[._-]/).some((part) => this.sensitiveVerbs.has(part));
   }
 }
 
@@ -78,19 +84,22 @@ export class SecureToolExecutor {
 
   async approve(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     const approval = await this.approvals.approve(approvalId, actorId, reason);
-    await this.writeAuditFromApproval(approval, actorId, "approved", "Approval decision recorded.");
+    const outcome = approval.status === "expired" ? "expired" : "approved";
+    await this.writeAuditFromApproval(approval, actorId, outcome, "Approval decision recorded.");
     return approval;
   }
 
   async reject(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     const approval = await this.approvals.reject(approvalId, actorId, reason);
-    await this.writeAuditFromApproval(approval, actorId, "rejected", "Approval decision recorded.");
+    const outcome = approval.status === "expired" ? "expired" : "rejected";
+    await this.writeAuditFromApproval(approval, actorId, outcome, "Approval decision recorded.");
     return approval;
   }
 
   async cancelApproval(approvalId: string, actorId: string, reason: string | null = null): Promise<ApprovalRecord> {
     const approval = await this.approvals.cancel(approvalId, actorId, reason);
-    await this.writeAuditFromApproval(approval, actorId, "blocked", "Approval request cancelled.");
+    const outcome = approval.status === "expired" ? "expired" : "cancelled";
+    await this.writeAuditFromApproval(approval, actorId, outcome, "Approval request cancelled or expired.");
     return approval;
   }
 
@@ -98,17 +107,18 @@ export class SecureToolExecutor {
     this.assertActor(request.actorId);
     const action = ToolActionSchema.parse(request.action);
     const digest = digestToolAction(action);
-    const handler = this.handlers.get(action.toolId);
-    if (!handler) {
-      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Tool is not registered.", digest);
-      throw new SecurityError("Tool is not registered.", "TOOL_NOT_FOUND");
-    }
 
     try {
       this.capabilities.assertAllowed(action);
     } catch (error) {
       await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Capability policy denied tool execution.", digest);
       throw error;
+    }
+
+    const handler = this.handlers.get(action.toolId);
+    if (!handler) {
+      await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Tool is not registered.", digest);
+      throw new SecurityError("Tool is not registered.", "TOOL_NOT_FOUND");
     }
 
     let consumedApproval: ApprovalRecord | null = null;
@@ -165,7 +175,7 @@ export class SecureToolExecutor {
   private async writeAudit(
     action: ToolAction,
     actorId: string,
-    outcome: "blocked" | "approval_required" | "approved" | "rejected" | "expired" | "executed" | "failed",
+    outcome: "blocked" | "approval_required" | "approved" | "rejected" | "expired" | "cancelled" | "executed" | "failed",
     approvalId: string | null,
     detail: string | null,
     actionDigest = digestToolAction(action)
@@ -186,7 +196,7 @@ export class SecureToolExecutor {
   private async writeAuditFromApproval(
     approval: ApprovalRecord,
     actorId: string,
-    outcome: "approved" | "rejected" | "blocked",
+    outcome: "approved" | "rejected" | "expired" | "cancelled",
     detail: string | null
   ): Promise<void> {
     await this.audit.append({
