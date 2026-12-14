@@ -96,7 +96,7 @@ export class WorkspaceManager {
 
   resolvePath(workspace: string, relativePath: string): string {
     this.assertManaged(workspace);
-    if (!relativePath || relativePath.includes("\\0")) throw new WorkspaceSecurityError("Invalid workspace path.", "INVALID_PATH");
+    if (!relativePath || relativePath.includes(String.fromCharCode(0))) throw new WorkspaceSecurityError("Invalid workspace path.", "INVALID_PATH");
     const base = resolve(workspace);
     const candidate = resolve(base, relativePath);
     if (!this.isInside(base, candidate)) throw new WorkspaceSecurityError("Path escapes the task workspace.", "PATH_OUTSIDE_WORKSPACE");
@@ -133,9 +133,14 @@ export class WorkspaceManager {
       if (!info.isFile()) throw new WorkspaceSecurityError("Only regular files may be read.", "INVALID_PATH");
       if (info.size > this.maxFileBytes) throw new WorkspaceSecurityError("File exceeds the workspace size limit.", "FILE_TOO_LARGE");
       const buffer = Buffer.alloc(this.maxFileBytes + 1);
-      const result = await file.read(buffer, 0, buffer.length, 0);
-      if (result.bytesRead > this.maxFileBytes) throw new WorkspaceSecurityError("File exceeds the workspace size limit.", "FILE_TOO_LARGE");
-      return buffer.subarray(0, result.bytesRead);
+      let bytesRead = 0;
+      while (bytesRead < buffer.length) {
+        const result = await file.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
+      }
+      if (bytesRead > this.maxFileBytes) throw new WorkspaceSecurityError("File exceeds the workspace size limit.", "FILE_TOO_LARGE");
+      return buffer.subarray(0, bytesRead);
     } finally {
       if (file) await file.close().catch(() => undefined);
       await this.closeHandles(handles);
@@ -232,7 +237,7 @@ export class WorkspaceManager {
   }
 
   private pathParts(relativePath: string, allowDot = false): string[] {
-    if (!relativePath || relativePath.includes("\\0") || relativePath.startsWith("/") || /^[a-zA-Z]:/.test(relativePath)) {
+    if (!relativePath || relativePath.includes(String.fromCharCode(0)) || relativePath.startsWith("/") || /^[a-zA-Z]:/.test(relativePath)) {
       throw new WorkspaceSecurityError("Invalid workspace path.", "INVALID_PATH");
     }
     const names = relativePath.split("/");
