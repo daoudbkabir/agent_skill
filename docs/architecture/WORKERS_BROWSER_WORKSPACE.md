@@ -16,7 +16,7 @@ The current process boundary is a defense-in-depth worker boundary, not a harden
 
 Workspace roots must be created outside the application source tree and must not contain secrets. Cleanup is best-effort on process failure; durable deployments need startup orphan cleanup and quota monitoring.
 
-The descriptor-anchored implementation relies on Linux `/proc/self/fd`, directory file descriptors, and `O_NOFOLLOW`. The parent `WorkspaceManager` and child worker both fail closed when these primitives are unavailable; there is no path-only fallback. These controls mitigate symlink/path-swap races, but they are not a substitute for an OS-level sandbox, and filesystem permissions/ownership must still prevent untrusted users from renaming workspace roots.
+The descriptor-anchored implementation relies on Linux `/proc/self/fd`, directory file descriptors, and `O_NOFOLLOW`. The parent `WorkspaceManager` and child worker both fail closed when these primitives are unavailable; there is no path-only fallback. Symlink traversal errors are normalized to stable workspace security errors for callers. These controls mitigate symlink/path-swap races, but they are not a substitute for an OS-level sandbox, and filesystem permissions/ownership must still prevent untrusted users from renaming workspace roots.
 
 ## Browser worker
 
