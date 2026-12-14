@@ -36,7 +36,7 @@ function setup(now: () => Date = () => new Date()) {
 test("blocks an ungranted capability and records a server-side audit event", async () => {
   const { executor, audit } = setup();
   await assert.rejects(
-    () => executor.execute({ action, actorId: "agent-1" }),
+    () => executor.execute({ action: { ...action, capability: "filesystem.read" }, actorId: "agent-1" }),
     (error: unknown) => error instanceof SecurityError && error.code === "CAPABILITY_DENIED"
   );
   const records = await audit.list({ taskId: "task-1" });
@@ -143,6 +143,28 @@ test("allows an approval to be consumed only once under concurrent execution att
   assert.equal((await approvals.get(record.id))?.status, "consumed");
 });
 
+test("coalesces concurrent duplicate approval requests for the same exact action", async () => {
+  const { approvals } = setup();
+  const [first, second] = await Promise.all([
+    approvals.request(action),
+    approvals.request({ ...action, arguments: { content: "approved content", path: "notes/report.txt" } })
+  ]);
+  assert.equal(first.id, second.id);
+  assert.equal((await approvals.list("task-1")).length, 1);
+});
+
+test("cancels an approved but unused approval and prevents later consumption", async () => {
+  const { approvals } = setup();
+  const record = await approvals.request(action);
+  await approvals.approve(record.id, "human-owner");
+  const cancelled = await approvals.cancel(record.id, "human-owner", "User withdrew request.");
+  assert.equal(cancelled.status, "cancelled");
+  await assert.rejects(
+    () => approvals.consume(record.id, action),
+    (error: unknown) => error instanceof SecurityError && error.code === "APPROVAL_INVALID_TRANSITION"
+  );
+});
+
 test("prevents one task or agent from using another task's capability grant", async () => {
   const { capabilities } = setup();
   assert.throws(
@@ -176,8 +198,27 @@ test("prevents capability escalation and enforces grant expiry", async () => {
   );
 });
 
+test("requires approval for sensitive capabilities beyond the initial exact list", async () => {
+  const { capabilities, executor } = setup();
+  const deleteAction: ToolAction = { ...action, toolId: "file.delete", capability: "filesystem.delete" };
+  capabilities.grant({
+    taskId: deleteAction.taskId,
+    agentId: deleteAction.agentId,
+    capability: deleteAction.capability,
+    grantedBy: "policy-engine"
+  });
+  const record = await executor.requestApproval(deleteAction, "agent-1");
+  assert.equal(record.status, "pending");
+});
+
 test("rejects approval requests for actions outside the configured approval policy", async () => {
-  const { executor } = setup();
+  const { executor, capabilities } = setup();
+  capabilities.grant({
+    taskId: "task-1",
+    agentId: "agent-1",
+    capability: "filesystem.read",
+    grantedBy: "policy-engine"
+  });
   await assert.rejects(
     () => executor.requestApproval({ ...action, capability: "filesystem.read" }, "agent-1"),
     /does not require human approval/
