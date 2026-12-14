@@ -31,6 +31,10 @@ export class WorkspaceWorkerSession {
     });
   }
 
+  async stopAll(): Promise<void> {
+    for (const taskId of this.workspaces.taskIds()) await this.stopTask(taskId);
+  }
+
   async stopTask(taskId: string): Promise<void> {
     return this.withTaskLock(taskId, async () => {
       await this.workers.terminateTask(taskId);
