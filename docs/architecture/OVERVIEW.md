@@ -10,8 +10,8 @@
 - **Model gateway:** provider adapters, quota accounting, retries and fallback. Paid routes disabled unless explicitly enabled by the operator.
 - **Security and approval module:** task-scoped capabilities, action-bound human approvals, single-use consumption, and audit events. See [Security & Approvals](SECURITY_APPROVALS.md).
 - **Tool workers:** internal child-process execution for constrained browser and filesystem operations; generated-code execution remains disabled. See [Workers, Browser, and Workspace](WORKERS_BROWSER_WORKSPACE.md).
-- **Skill registry:** discovery metadata and reviewed skill versions. Installation and execution require separate approvals.
-- **Persistence:** durable task state, audit events, approvals and user-owned memory; implementation remains pending.
+- **Skill registry:** GitHub metadata discovery, digest-bound approvals, pinned acquisition, file-backed skill records, lifecycle management, and worker-only invocation. See [Dynamic Skills](DYNAMIC_SKILLS.md).
+- **Persistence:** task state, capability grants, and tool audit events remain process-local. Skill registry and approval records use a local atomic JSON file; multi-process durable storage remains pending.
 
 ## Trust boundaries
 
@@ -49,6 +49,8 @@ This is not yet production-ready: grants, approvals, and audit records are in me
 The current API exposes only `GET /health`. No task execution, provider calls, filesystem tools, browser tools, or authentication/approval endpoints are exposed over HTTP. The model gateway and security modules are internal domain services pending authenticated API integration.
 
 Milestone 5 adds an internal worker manager, task workspace boundary, and browser-worker façade. These are not a hardened container sandbox, do not provide a real browser engine yet, and remain unavailable through unauthenticated HTTP routes.
+
+Milestone 6 adds internal dynamic skill services. They are also unavailable through HTTP routes; discovery evidence is limited and arbitrary downloaded code or dependencies are not executed.
 
 ## Planned execution lifecycle
 

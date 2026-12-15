@@ -21,6 +21,8 @@ An open-source, approval-first AI agent workspace. The project is being develope
 
 The model gateway and security/approval engine are internal services. No unauthenticated model or tool-execution endpoints are exposed. See [Model Gateway](docs/architecture/MODEL_GATEWAY.md) and [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md) for configuration and important production limitations.
 
+Dynamic skill discovery, approval, pinned acquisition, lifecycle management, and worker-only invocation are available as internal services. No public skill endpoints or UI are exposed; see [Dynamic Skills](docs/architecture/DYNAMIC_SKILLS.md) for the manifest, approval flow, local storage setup, and security limitations.
+
 ## Repository layout
 
 ```text
@@ -78,4 +80,4 @@ Never commit credentials, access tokens, personal data, or real environment file
 
 ## Roadmap
 
-See [Architecture](docs/architecture/OVERVIEW.md), [Model Gateway](docs/architecture/MODEL_GATEWAY.md), [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md), and [Decision log](docs/decisions/DECISIONS.md).
+See [Architecture](docs/architecture/OVERVIEW.md), [Model Gateway](docs/architecture/MODEL_GATEWAY.md), [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md), [Dynamic Skills](docs/architecture/DYNAMIC_SKILLS.md), and [Decision log](docs/decisions/DECISIONS.md).

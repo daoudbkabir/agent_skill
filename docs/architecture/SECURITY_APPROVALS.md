@@ -50,3 +50,9 @@ Before exposing consequential tool execution:
 6. Move untrusted handlers into isolated workers with resource and network restrictions.
 7. Add audit retention, tamper resistance, rate limits, and security monitoring.
 8. Add integration tests against the actual API authentication and persistence layers.
+
+## Dynamic skill boundary
+
+The skills module keeps its registry and proposal approvals in a separate file-backed repository and requires a distinct digest-bound approval to enable an installed artifact. It verifies pinned Git tree/blob contents and validates manifests and source before recording an installation. Downloaded code and dependencies are not executed; invocation can dispatch only the manifest's allowlisted Milestone 5 worker operation and remains subject to task-scoped capability grants and executor audit.
+
+This does not change the production gates above: file persistence is single-process, the approval actor must come from a trusted integration, and the worker is not an OS/container sandbox. See [Dynamic Skills](DYNAMIC_SKILLS.md) for the install contract and exact limitations.
