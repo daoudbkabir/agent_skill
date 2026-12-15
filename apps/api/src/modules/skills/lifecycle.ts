@@ -15,7 +15,7 @@ import { canonicalJson } from "./registry.js";
 import type { SkillInstallation, SkillProposal } from "./types.js";
 
 export class SkillLifecycleService {
-  private readonly registeredTools = new Set<string>();
+  private readonly registeredTools = new Map<string, { version: string; capabilities: readonly string[] }>();
   private readonly root: string;
 
   constructor(
@@ -96,12 +96,14 @@ export class SkillLifecycleService {
     }
     this.assertProposalMatches(approval.proposal, installation);
     await this.registry.consumeApproval(approvalId, approval.proposal);
-    return this.registry.update((doc) => {
+    const disabled = await this.registry.update((doc) => {
       const item = this.requireInstallation(doc.installations, skillId, version);
       if (item.state !== "enabled") throw new Error(`Cannot disable a skill in state '${item.state}'.`);
       item.state = "disabled";
       return item;
     });
+    this.unregisterTool(disabled.manifest);
+    return disabled;
   }
 
   async install(approvalId: string, proposal: SkillProposal, expectedDigest: string, signal?: AbortSignal): Promise<SkillInstallation> {
@@ -112,12 +114,51 @@ export class SkillLifecycleService {
   async update(oldSkillId: string, oldVersion: string, newSkillId: string, newVersion: string, approvalId: string, proposal: SkillProposal, digest: string, signal?: AbortSignal): Promise<SkillInstallation> {
     if (!this.acquisition) throw new Error("Skill acquisition is not configured.");
     if (oldSkillId !== newSkillId) throw new Error("A skill update must retain the same skill ID.");
+    if (oldSkillId !== proposal.skillId || newSkillId !== proposal.skillId) throw new Error("Update approval is bound to a different skill ID.");
+    if (proposal.manifestVersion !== newVersion) throw new Error("Update approval is bound to a different target version.");
+    if (proposal.requestedAction !== "skill.update") throw new Error("Install approvals cannot authorize a skill update.");
+    const approvalDocument = await this.registry.read();
+    const approval = approvalDocument.approvals.find((item) => item.id === approvalId);
+    if (!approval) throw new Error("Update approval was not found.");
+    if (approval.status !== "approved") throw new Error(`Update approval is ${approval.status}, not approved.`);
+    if (approval.digest !== digest || digestProposal(proposal) !== digest) throw new Error("Update approval digest mismatch.");
+    if (digestProposal(approval.proposal) !== digest || canonicalJson(approval.proposal) !== canonicalJson(proposal)) {
+      throw new Error("Update approval does not exactly match the proposed artifact.");
+    }
+    if (approval.proposal.requestedAction !== "skill.update" ||
+        approval.proposal.skillId !== oldSkillId ||
+        approval.proposal.manifestVersion !== newVersion) {
+      throw new Error("Approval is not bound to the exact update operation.");
+    }
     const previous = await this.find(oldSkillId, oldVersion);
+    if (previous.state === "removed") throw new Error("The active installed version is no longer available.");
+    if (previous.manifest.version !== oldVersion) throw new Error("Active installed version mismatch.");
+    if (proposal.commit === previous.manifest.source.commit) throw new Error("Update approval commit must be a new pinned revision.");
+    if (proposal.repository !== previous.manifest.source.repository) throw new Error("Update approval repository mismatch.");
+    if (proposal.license !== previous.manifest.license) throw new Error("Update approval license mismatch.");
+    if (proposal.capabilities.length !== previous.manifest.capabilities.length ||
+        proposal.capabilities.some((capability) => !previous.manifest.capabilities.includes(capability))) {
+      throw new Error("Skill capability changes require a separate skill migration and are not allowed by update.");
+    }
+    if (proposal.permissions.length !== previous.manifest.permissions.length ||
+        proposal.permissions.some((capability) => !previous.manifest.permissions.includes(capability))) {
+      throw new Error("Skill permission changes require a separate skill migration and are not allowed by update.");
+    }
+    const targetExists = approvalDocument.installations.some((item) =>
+      item.manifest.id === newSkillId && item.manifest.version === newVersion && item.state !== "removed"
+    );
+    if (targetExists) throw new Error("Target skill version is already installed.");
     if (previous.state === "enabled") await this.disableInternal(oldSkillId, oldVersion);
     try {
       const acquired = await this.acquisition.install(approvalId, proposal, digest, signal);
       if (acquired.manifest.id !== newSkillId || acquired.manifest.version !== newVersion) {
         throw new Error("Approved update artifact does not match the requested skill version.");
+      }
+      if (canonicalJson(acquired.manifest.capabilities) !== canonicalJson(previous.manifest.capabilities) ||
+          canonicalJson(acquired.manifest.permissions) !== canonicalJson(previous.manifest.permissions) ||
+          acquired.manifest.runtime.operation !== previous.manifest.runtime.operation) {
+        await this.removeFailedTarget(acquired);
+        throw new Error("Updated skill capabilities, permissions, or runtime differ from the installed version.");
       }
       return acquired;
     } catch (error) {
@@ -149,6 +190,7 @@ export class SkillLifecycleService {
       item.state = "enabled";
       return item;
     });
+    this.unregisterTool(current.manifest);
     this.registerTool(enabled.manifest);
     return enabled;
   }
@@ -168,6 +210,7 @@ export class SkillLifecycleService {
       const item = this.requireInstallation(doc.installations, skillId, version);
       item.state = "removed";
     });
+    this.unregisterTool(installation.manifest);
   }
 
   async requestUninstallApproval(skillId: string, version: string, explanation: string, ttlMs?: number): Promise<{ id: string; digest: string }> {
@@ -196,7 +239,7 @@ export class SkillLifecycleService {
     const action: ToolAction = {
       taskId: input.taskId,
       agentId: input.agentId,
-      toolId: `skill.${input.skillId}.invoke`,
+      toolId: this.toolId(installation.manifest),
       capability: installation.manifest.permissions[0]!,
       arguments: { operation: input.operation, input: input.input, skillVersion: input.version }
     };
@@ -246,18 +289,46 @@ export class SkillLifecycleService {
     });
   }
 
+  private async removeFailedTarget(target: SkillInstallation): Promise<void> {
+    const path = resolve(this.root, `${target.manifest.id}-${target.manifest.version}-${target.manifest.source.commit.slice(0, 12)}`);
+    if (!path.startsWith(`${this.root}${sep}`) || await realpath(this.root) !== this.root) {
+      throw new Error("Failed update target removal path is outside the canonical skill root.");
+    }
+    await rm(path, { recursive: true, force: true });
+    await this.registry.update((document) => {
+      const item = document.installations.find((entry) =>
+        entry.manifest.id === target.manifest.id && entry.manifest.version === target.manifest.version
+      );
+      if (item) item.state = "removed";
+    });
+  }
+
   private async disableInternal(skillId: string, version: string): Promise<SkillInstallation> {
-    return this.registry.update((document) => {
+    const disabled = await this.registry.update((document) => {
       const item = this.requireInstallation(document.installations, skillId, version);
       if (item.state !== "enabled") throw new Error(`Cannot disable a skill in state '${item.state}'.`);
       item.state = "disabled";
       return item;
     });
+    this.unregisterTool(disabled.manifest);
+    return disabled;
   }
 
   private registerTool(manifest: SkillInstallation["manifest"]): void {
-    const toolId = `skill.${manifest.id}.invoke`;
-    if (this.registeredTools.has(toolId)) return;
+    const toolId = this.toolId(manifest);
+    const existing = this.registeredTools.get(toolId);
+    if (existing) {
+      if (existing.version !== manifest.version ||
+          canonicalJson(existing.capabilities) !== canonicalJson(manifest.permissions)) {
+        throw new Error("Stale or mismatched skill tool registration.");
+      }
+      return;
+    }
+    for (const [registeredId, registration] of this.registeredTools) {
+      if (registeredId.startsWith(`skill.${manifest.id}@`) && registration.version !== manifest.version) {
+        this.unregisterToolById(registeredId);
+      }
+    }
     this.executor.registerTool(toolId, async (args, context) => {
       const current = await this.find(manifest.id, String(args.skillVersion ?? ""));
       if (current.state !== "enabled") throw new Error("Skill was disabled before worker dispatch.");
@@ -283,7 +354,20 @@ export class SkillLifecycleService {
       assertJsonSchema(current.manifest.outputSchema, result);
       return { skillId: current.manifest.id, version: current.manifest.version, operation, result };
     }, manifest.permissions[0]);
-    this.registeredTools.add(toolId);
+    this.registeredTools.set(toolId, { version: manifest.version, capabilities: manifest.permissions });
+  }
+
+  private toolId(manifest: SkillInstallation["manifest"]): string {
+    return `skill.${manifest.id}@${manifest.version}.invoke`;
+  }
+
+  private unregisterTool(manifest: SkillInstallation["manifest"]): void {
+    this.unregisterToolById(this.toolId(manifest));
+  }
+
+  private unregisterToolById(toolId: string): void {
+    this.registeredTools.delete(toolId);
+    this.executor.unregisterTool(toolId);
   }
 
   private async find(skillId: string, version: string): Promise<SkillInstallation> {
@@ -305,6 +389,8 @@ export class SkillLifecycleService {
     requestedAction: SkillProposal["requestedAction"] = "skill.enable"
   ): SkillProposal {
     return {
+      skillId: installation.manifest.id,
+      manifestVersion: installation.manifest.version,
       repository: installation.manifest.source.repository,
       commit: installation.manifest.source.commit,
       license: installation.manifest.license,
@@ -324,6 +410,8 @@ export class SkillLifecycleService {
     if (proposal.repository !== installation.manifest.source.repository ||
         proposal.commit !== installation.manifest.source.commit ||
         proposal.license !== installation.manifest.license ||
+        proposal.skillId !== installation.manifest.id ||
+        proposal.manifestVersion !== installation.manifest.version ||
         proposal.manifestDigest !== manifestDigest ||
         canonicalJson(proposal.capabilities) !== canonicalJson(installation.manifest.capabilities) ||
         canonicalJson(proposal.dependencies) !== canonicalJson(installation.manifest.dependencies) ||

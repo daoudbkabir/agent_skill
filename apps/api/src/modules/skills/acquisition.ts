@@ -102,6 +102,9 @@ export class SkillAcquisitionService {
   private validateManifest(manifest: SkillManifest, proposal: SkillProposal): void {
     validateJsonSchemaDefinition(manifest.inputSchema, "inputSchema");
     validateJsonSchemaDefinition(manifest.outputSchema, "outputSchema");
+    if (manifest.id !== proposal.skillId || manifest.version !== proposal.manifestVersion) {
+      throw new Error("Skill manifest ID or version does not match the approved proposal.");
+    }
     if (manifest.source.repository !== proposal.repository || manifest.source.commit !== proposal.commit) {
       throw new Error("Skill manifest source does not match the approved repository and pinned commit.");
     }

@@ -71,7 +71,8 @@ export function evaluateCandidateScore(input: CandidateScoreInput): { score: num
     stars: Math.min(2, Math.log10(input.stars + 1)),
     license: ACCEPTED_LICENSES.has(input.license) ? 15 : 0,
     documentation: input.hasReadme ? 10 : 0,
-    tests: input.testFileCount ? 5 : 0 + input.testConfigCount ? 3 : 0,
+    testFiles: input.testFileCount > 0 ? 5 : 0,
+    testConfigs: input.testConfigCount > 0 ? 3 : 0,
     dependencies: input.dependencyCount === 0 ? 5 : Math.max(0, 5 - input.dependencyCount),
     runtime: input.runtimeSupported ? 5 : 0,
     missingTestPenalty: input.testFileCount && input.testConfigCount ? 0 : -4,
@@ -108,6 +109,8 @@ export function detectCapabilityGaps(
 }
 
 export interface SkillCandidate {
+  skillId: string;
+  manifestVersion: string;
   repository: string;
   url: string;
   commit: string;
@@ -233,6 +236,8 @@ export class GitHubSkillDiscovery {
       if (!description.trim()) limitations.push("Repository has no description.");
       score = Math.round(score * 100) / 100;
       const candidate = {
+        skillId: manifest.id,
+        manifestVersion: manifest.version,
         repository: repository.full_name,
         url: repository.html_url,
         commit: commit.sha,
@@ -259,6 +264,8 @@ export class GitHubSkillDiscovery {
 
   proposal(candidate: SkillCandidate, explanation: string): SkillProposal {
     return SkillProposalSchema.parse({
+      skillId: candidate.skillId,
+      manifestVersion: candidate.manifestVersion,
       repository: candidate.repository,
       commit: candidate.commit,
       license: candidate.license,

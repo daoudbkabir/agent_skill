@@ -67,6 +67,16 @@ export class SecureToolExecutor {
     this.handlers.set(toolId, { handler, capability });
   }
 
+  replaceTool(toolId: string, handler: ToolHandler, requiredCapability: string): void {
+    if (!toolId.trim()) throw new Error("Tool ID must be non-empty.");
+    const capability = CapabilitySchema.parse(requiredCapability);
+    this.handlers.set(toolId, { handler, capability });
+  }
+
+  unregisterTool(toolId: string): boolean {
+    return this.handlers.delete(toolId);
+  }
+
   async requestApproval(actionInput: ToolAction, actorId: string, ttlMs?: number): Promise<ApprovalRecord> {
     this.assertActor(actorId);
     const action = ToolActionSchema.parse(actionInput);

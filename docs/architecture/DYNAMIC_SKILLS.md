@@ -8,6 +8,8 @@ The skills module separates GitHub discovery from acquisition. Discovery reads r
 
 Candidate scores combine independent signals: verified exact/namespace capability declarations, task metadata overlap, recent maintenance, stars as a small supporting signal, SPDX license compatibility, README presence, test-file/config presence, dependency complexity, and controlled-runtime compatibility. Stars never dominate the score. Missing README, test evidence, release, or a supported runtime reduces the score; unsupported/incompatible information is clearly marked unknown or missing. The returned evidence includes the score breakdown. File and README presence proves only presence, not quality or safety. GitHub repository search does not verify a vulnerability history or execute tests.
 
+Test evidence scores are independent and bounded: test files contribute 5 points when at least one is present, test configuration contributes 3 points when at least one is present, and counts above these thresholds do not increase the score. Zero or negative counts contribute zero. The breakdown includes `testFiles` and `testConfigs` separately.
+
 Discovery must never install or enable a skill. The stateful registry records each repository/commit as `discovered`, then `proposed` when an approval proposal is created. The lifecycle is:
 
 ```text
@@ -19,6 +21,8 @@ any acquisition/validation failure -> failed
 ```
 
 Installation, enabling, disabling, updating, rollback, uninstall, and invocation-sensitive actions use separate explicit approvals where the operation is consequential. The proposal digest is SHA-256 over canonical JSON of the complete proposal: repository, pinned commit, license, manifest digest, requested action, capabilities, dependencies, permissions, explanation, findings, and limitations. Approval decisions and consumption check the digest, expiry, status, requested action, and exact artifact. An approval is single-use and cannot authorize another action or artifact. The approval actor must be supplied by trusted server-side identity code; it must not be trusted from a client request.
+
+Updates additionally require `requestedAction: "skill.update"`, matching skill ID and target manifest version, a repository and license matching the active installation, and a pinned commit different from the active revision. Install approvals, wrong revisions, wrong skill IDs, wrong manifest digests, expired/rejected/cancelled/consumed approvals, and approvals for other operations are rejected. The target cannot change capabilities, permissions, or worker runtime operation; failed acquisition or validation restores the previous enabled/disabled state and removes a rejected target.
 
 ## Acquisition and manifest
 
@@ -53,6 +57,8 @@ Each successful installation records its approval digest, pinned commit, content
 ## Runtime and capability boundary
 
 The runtime accepts only the manifest's single declared `worker-operation` from the worker allowlist. It does not import or execute repository JavaScript. Invocation validates input and worker output against the supported JSON Schema subset, checks every declared permission against the task-and-agent `CapabilityPolicy`, then dispatches through `SecureToolExecutor` to the Milestone 5 `WorkerManager`. The worker remains bound to its server-assigned task workspace, existing timeout/memory/frame limits apply, and executor audit events record invocation outcomes. A missing grant is denied; enabling never creates a grant.
+
+Skill tool registrations are version-aware: the executor tool ID is `skill.<id>@<version>.invoke`. Disabling, replacing, rolling back, and uninstalling invalidate the active or stale registration. Enabling registers only the validated active version and removes registrations from other versions of the same skill ID. Capability changes are not permitted by the update operation: the target manifest must retain the same capabilities, permissions, and worker runtime operation. A target that differs is rejected and removed, and a previously enabled version is restored. Invocation always rechecks task-scoped capability grants and is dispatched only through `SecureToolExecutor`; downloaded files cannot register arbitrary tools.
 
 Current operations are the existing worker operations: `echo`, selected filesystem operations, and selected browser operations. Skills that need arbitrary packages, scripts, new worker operations, network access, or custom execution logic cannot currently run.
 

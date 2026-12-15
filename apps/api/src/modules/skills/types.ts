@@ -62,6 +62,8 @@ export const SkillStateSchema = z.enum([
 export type SkillState = z.infer<typeof SkillStateSchema>;
 
 export const SkillProposalSchema = z.object({
+  skillId: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/),
+  manifestVersion: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/),
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   commit: z.string().regex(/^[a-f0-9]{40}$/),
   license: z.string().min(1).max(128),

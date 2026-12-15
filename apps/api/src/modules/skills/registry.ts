@@ -136,6 +136,26 @@ export class FileSkillRegistry {
     return result;
   }
 
+  async cancelApproval(id: string, actorId: string, now = new Date()): Promise<SkillApproval> {
+    if (!actorId.trim()) throw new Error("A trusted actor identity is required.");
+    return this.update((document) => {
+      const approval = document.approvals.find((item) => item.id === id);
+      if (!approval) throw new Error("Skill proposal approval was not found.");
+      if (!["pending", "approved"].includes(approval.status)) {
+        throw new Error(`Skill approval cannot be cancelled while ${approval.status}.`);
+      }
+      if (Date.parse(approval.expiresAt) <= now.getTime()) {
+        approval.status = "expired";
+      } else {
+        approval.status = "rejected";
+        approval.decidedAt = now.toISOString();
+        approval.decidedBy = actorId;
+        this.upsertActivity(document, approval.proposal.repository, approval.proposal.commit, "rejected", "Approval cancelled.");
+      }
+      return approval;
+    });
+  }
+
   private async readDocument(): Promise<SkillRegistryDocument> {
     try {
       const info = await lstat(this.filePath);

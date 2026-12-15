@@ -33,6 +33,8 @@ const defaultManifestDigest = createHash("sha256").update(canonicalJson({
   permissions: ["skills.echo"]
 })).digest("hex");
 const proposal: SkillProposal = {
+  skillId: "safe-skill",
+  manifestVersion: "1.0.0",
   repository: "owner/safe-skill",
   commit,
   license: "MIT",
@@ -145,6 +147,48 @@ test("scores compatibility independently from stars and penalizes missing eviden
   assert.ok((strong.breakdown.exactCapabilities ?? 0) > (weak.breakdown.exactCapabilities ?? 0));
   assert.ok((weak.breakdown.incompatibilityPenalty ?? 0) < 0);
   assert.ok((weak.breakdown.missingDocumentationPenalty ?? 0) < 0);
+});
+
+test("scores test files and test configuration independently", () => {
+  assert.equal(
+    evaluateCandidateScore({
+      exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+      stars: 0, ageMonths: 36, license: "NOASSERTION", hasReadme: false,
+      testFileCount: 0, testConfigCount: 0, dependencyCount: 0, runtimeSupported: true, hasRelease: false
+    }).breakdown.testFiles,
+    0
+  );
+  const five = evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+    stars: 0, ageMonths: 36, license: "NOASSERTION", hasReadme: false,
+    testFileCount: 1, testConfigCount: 0, dependencyCount: 0, runtimeSupported: true, hasRelease: false
+  });
+  assert.equal(five.breakdown.testFiles, 5);
+  assert.equal(five.breakdown.testConfigs, 0);
+  const config = evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+    stars: 0, ageMonths: 36, license: "NOASSERTION", hasReadme: false,
+    testFileCount: 0, testConfigCount: 1, dependencyCount: 0, runtimeSupported: true, hasRelease: false
+  });
+  assert.equal(config.breakdown.testFiles, 0);
+  assert.equal(config.breakdown.testConfigs, 3);
+  const both = evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+    stars: 0, ageMonths: 36, license: "NOASSERTION", hasReadme: false,
+    testFileCount: 1, testConfigCount: 1, dependencyCount: 0, runtimeSupported: true, hasRelease: false
+  });
+  assert.equal((both.breakdown.testFiles ?? 0) + (both.breakdown.testConfigs ?? 0), 8);
+  const many = evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+    stars: 0, ageMonths: 36, license: "NOASSERTION", hasReadme: false,
+    testFileCount: 8, testConfigCount: 2, dependencyCount: 0, runtimeSupported: true, hasRelease: false
+  });
+  assert.equal((many.breakdown.testFiles ?? 0) + (many.breakdown.testConfigs ?? 0), 8);
+  assert.equal(evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+    stars: 0, ageMonths: 36, license: "MIT", hasReadme: true,
+    testFileCount: -4, testConfigCount: -2, dependencyCount: 0, runtimeSupported: true, hasRelease: true
+  }).breakdown.testFiles, 0);
 });
 
 test("ranks GitHub candidates using compatibility, maintenance, stars and permissive license", async () => {
@@ -440,7 +484,7 @@ test("rolls back to a previously installed version only after approval", async (
   let v1Proposal: SkillProposal = { ...proposal, commit: "3".repeat(40), explanation: "Install first revision." };
   v1Proposal = { ...v1Proposal, manifestDigest: digestManifest(manifest(v1Proposal, "1.0.0")) };
   let v2Proposal: SkillProposal = { ...proposal, commit: "4".repeat(40), requestedAction: "skill.update", explanation: "Install second revision." };
-  v2Proposal = { ...v2Proposal, manifestDigest: digestManifest(manifest(v2Proposal, "2.0.0")) };
+  v2Proposal = { ...v2Proposal, manifestVersion: "2.0.0", manifestDigest: digestManifest(manifest(v2Proposal, "2.0.0")) };
   const filesFor = (candidate: SkillProposal, version: string) => new Map([
     ["skill.json", Buffer.from(JSON.stringify(manifest(candidate, version)))],
     ["LICENSE", Buffer.from("MIT License\nPermission is hereby granted, free of charge.")],
@@ -476,9 +520,25 @@ test("rolls back to a previously installed version only after approval", async (
       updateApproval.id, v2Proposal, updateApproval.digest
     );
     assert.equal(updated.state, "installed");
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update(
+        "safe-skill", "1.0.0", "safe-skill", "2.0.0",
+        updateApproval.id, v2Proposal, updateApproval.digest
+      ),
+      /not approved|consumed/
+    );
     const enable = await runtime.skills.lifecycle.requestEnableApproval("safe-skill", "2.0.0", "Enable second revision.");
     await runtime.skills.registry.decideApproval(enable.id, "approved", "human", enable.digest);
     await runtime.skills.lifecycle.enable("safe-skill", "2.0.0", enable.id, enable.digest);
+    await runtime.session.startTask("old-registration-task");
+    runtime.capabilities.grant({ taskId: "old-registration-task", agentId: "agent", capability: "skills.echo", grantedBy: "policy" });
+    await assert.rejects(
+      () => runtime.skills.lifecycle.invoke({
+        skillId: "safe-skill", version: "1.0.0", taskId: "old-registration-task", agentId: "agent",
+        actorId: "human", operation: "echo", input: { value: "old" }
+      }),
+      /disabled|Only enabled/
+    );
 
     const rollback = await runtime.skills.lifecycle.requestRollbackApproval("safe-skill", "2.0.0", "1.0.0", "Restore reviewed first revision.");
     await runtime.skills.registry.decideApproval(rollback.id, "approved", "human", rollback.digest);
@@ -487,6 +547,125 @@ test("rolls back to a previously installed version only after approval", async (
     const versions = (await runtime.skills.registry.read()).installations;
     assert.equal(versions.find((item) => item.manifest.version === "2.0.0")?.state, "disabled");
     assert.equal(versions.find((item) => item.manifest.version === "1.0.0")?.state, "enabled");
+  } finally {
+    await runtime.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects capability-changing updates and failed updates preserve the active version", async () => {
+  const root = await mkdtemp(join(tmpdir(), "skills-update-change-"));
+  const runtime = createWorkerRuntime({
+    workspaceRoot: join(root, "workspaces"),
+    skillRoot: join(root, "skills"),
+    skillFetcher: makeFetcher()
+  });
+  try {
+    const v1: SkillProposal = { ...proposal, commit };
+    const v1Digest = digestManifest(manifest(v1, "1.0.0"));
+    const v1Proposal = { ...v1, manifestDigest: v1Digest };
+    const install = await runtime.skills.registry.requestApproval(v1Proposal);
+    await runtime.skills.registry.decideApproval(install.id, "approved", "human", install.digest);
+    await runtime.skills.acquisition.install(install.id, v1Proposal, install.digest);
+    const enable = await runtime.skills.lifecycle.requestEnableApproval("safe-skill", "1.0.0", "Enable the active version.");
+    await runtime.skills.registry.decideApproval(enable.id, "approved", "human", enable.digest);
+    await runtime.skills.lifecycle.enable("safe-skill", "1.0.0", enable.id, enable.digest);
+
+    const changedProposal: SkillProposal = {
+      ...proposal,
+      skillId: "safe-skill",
+      manifestVersion: "2.0.0",
+      commit: "8".repeat(40),
+      requestedAction: "skill.update",
+      capabilities: ["skills.admin"],
+      permissions: ["skills.admin"],
+      manifestDigest: digestManifest(manifest({ ...proposal, capabilities: ["skills.admin"], permissions: ["skills.admin"] }, "2.0.0", "echo", "skills.admin"))
+    };
+    const updateApproval = await runtime.skills.registry.requestApproval(changedProposal);
+    await runtime.skills.registry.decideApproval(updateApproval.id, "approved", "human", updateApproval.digest);
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update(
+        "safe-skill", "1.0.0", "safe-skill", "2.0.0",
+        updateApproval.id, changedProposal, updateApproval.digest
+      ),
+      /capability changes|permission changes/
+    );
+    const active = await runtime.skills.registry.read();
+    assert.equal(active.installations.find((item) => item.manifest.version === "1.0.0")?.state, "enabled");
+  } finally {
+    await runtime.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("strictly binds update approvals to skill.update and exact target fields", async () => {
+  const root = await mkdtemp(join(tmpdir(), "skills-update-approval-"));
+  const runtime = createWorkerRuntime({ workspaceRoot: join(root, "workspaces"), skillRoot: join(root, "skills"), skillFetcher: makeFetcher() });
+  try {
+    let v1: SkillProposal = { ...proposal, commit };
+    v1.manifestDigest = digestManifest(manifest(v1, "1.0.0"));
+    const installApproval = await runtime.skills.registry.requestApproval(v1);
+    await runtime.skills.registry.decideApproval(installApproval.id, "approved", "human", installApproval.digest);
+    await runtime.skills.acquisition.install(installApproval.id, v1, installApproval.digest);
+
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "1.0.0", installApproval.id, v1, installApproval.digest),
+      /Install approvals cannot authorize|already consumed|not approved/
+    );
+
+    const wrongSkill = { ...v1, manifestVersion: "2.0.0", requestedAction: "skill.update" as const, skillId: "other-skill", commit: "b".repeat(40) };
+    wrongSkill.manifestDigest = digestManifest(manifest({ ...proposal, ...wrongSkill }, "2.0.0"));
+    const wrongApproval = await runtime.skills.registry.requestApproval(wrongSkill);
+    await runtime.skills.registry.decideApproval(wrongApproval.id, "approved", "human", wrongApproval.digest);
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "2.0.0", wrongApproval.id, wrongSkill, wrongApproval.digest),
+      /different skill ID/
+    );
+
+    const wrongCommit = { ...v1, manifestVersion: "2.0.0", requestedAction: "skill.update" as const, commit: "c".repeat(40) };
+    wrongCommit.manifestDigest = digestManifest(manifest(wrongCommit, "2.0.0"));
+    const commitApproval = await runtime.skills.registry.requestApproval(wrongCommit);
+    await runtime.skills.registry.decideApproval(commitApproval.id, "approved", "human", commitApproval.digest);
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "2.0.0", commitApproval.id, wrongCommit, "0".repeat(64)),
+      /digest mismatch/
+    );
+
+    const wrongManifest = { ...v1, manifestVersion: "2.0.0", requestedAction: "skill.update" as const, commit: "1".repeat(40), manifestDigest: "1".repeat(64) };
+    const wrongManifestApproval = await runtime.skills.registry.requestApproval(wrongManifest);
+    await runtime.skills.registry.decideApproval(wrongManifestApproval.id, "approved", "human", wrongManifestApproval.digest);
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "2.0.0", wrongManifestApproval.id, wrongManifest, wrongManifestApproval.digest),
+      /Manifest digest|digest mismatch|manifest/
+    );
+
+    const rejected = { ...v1, manifestVersion: "2.0.0", requestedAction: "skill.update" as const, commit: "d".repeat(40) };
+    rejected.manifestDigest = digestManifest(manifest(rejected, "2.0.0"));
+    const rejectedApproval = await runtime.skills.registry.requestApproval(rejected);
+    await runtime.skills.registry.decideApproval(rejectedApproval.id, "rejected", "human", rejectedApproval.digest);
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "2.0.0", rejectedApproval.id, rejected, rejectedApproval.digest),
+      /not approved|rejected/
+    );
+
+    const cancelled = { ...v1, manifestVersion: "2.0.0", requestedAction: "skill.update" as const, commit: "e".repeat(40) };
+    cancelled.manifestDigest = digestManifest(manifest(cancelled, "2.0.0"));
+    const cancelledApproval = await runtime.skills.registry.requestApproval(cancelled);
+    await runtime.skills.registry.decideApproval(cancelledApproval.id, "approved", "human", cancelledApproval.digest);
+    await runtime.skills.registry.cancelApproval(cancelledApproval.id, "human");
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "2.0.0", cancelledApproval.id, cancelled, cancelledApproval.digest),
+      /not approved|rejected/
+    );
+
+    const expired = { ...v1, manifestVersion: "2.0.0", requestedAction: "skill.update" as const, commit: "f".repeat(40) };
+    expired.manifestDigest = digestManifest(manifest(expired, "2.0.0"));
+    const expiredApproval = await runtime.skills.registry.requestApproval(expired, 1_000, new Date("2026-01-01T00:00:00Z"));
+    await runtime.skills.registry.decideApproval(expiredApproval.id, "approved", "human", expiredApproval.digest, new Date("2026-01-01T00:00:00Z"));
+    await assert.rejects(
+      () => runtime.skills.lifecycle.update("safe-skill", "1.0.0", "safe-skill", "2.0.0", expiredApproval.id, expired, expiredApproval.digest),
+      /expired|not approved/
+    );
   } finally {
     await runtime.shutdown();
     await rm(root, { recursive: true, force: true });
@@ -526,7 +705,7 @@ test("enables only after a separate approval, enforces declared capabilities, an
     const audit = await activeRuntime.audit.list({ taskId: "skill-task", agentId: "agent" });
     assert.ok(audit.some((item) => item.outcome === "permission_denied"));
     assert.ok(audit.some((item) => item.outcome === "permission_allowed"));
-    assert.ok(audit.some((item) => item.toolId === "skill.safe-skill.invoke" && item.outcome === "executed"));
+    assert.ok(audit.some((item) => item.toolId === "skill.safe-skill@1.0.0.invoke" && item.outcome === "executed"));
 
     await assert.rejects(
       () => activeRuntime.skills.lifecycle.disable("safe-skill", "1.0.0"),

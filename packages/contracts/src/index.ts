@@ -29,6 +29,8 @@ export const SkillDiscoveryRequestSchema = z.object({
 export type SkillDiscoveryRequest = z.infer<typeof SkillDiscoveryRequestSchema>;
 
 export const SkillCandidateSchema = z.object({
+  skillId: z.string(),
+  manifestVersion: z.string(),
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   url: z.string().url(),
   commit: z.string().regex(/^[a-f0-9]{40}$/),
@@ -47,6 +49,8 @@ export const SkillCandidateSchema = z.object({
 export type SkillCandidate = z.infer<typeof SkillCandidateSchema>;
 
 export const SkillInstallationProposalSchema = z.object({
+  skillId: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/),
+  manifestVersion: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/),
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   commit: z.string().regex(/^[a-f0-9]{40}$/),
   license: z.string().min(1).max(128),
