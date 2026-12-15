@@ -36,6 +36,8 @@ export const SkillCandidateSchema = z.object({
   capabilities: z.array(CapabilitySchema),
   dependencies: z.array(SkillDependencySchema),
   permissions: z.array(CapabilitySchema),
+  manifestVerified: z.literal(true),
+  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
   latestRelease: z.object({ tag: z.string(), publishedAt: z.string().datetime().nullable() }).strict().nullable(),
   score: z.number().min(0).max(100),
   evidence: z.array(z.string().max(500)),
@@ -48,6 +50,11 @@ export const SkillInstallationProposalSchema = z.object({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   commit: z.string().regex(/^[a-f0-9]{40}$/),
   license: z.string().min(1).max(128),
+  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  requestedAction: z.enum([
+    "skill.install", "skill.enable", "skill.disable", "skill.update",
+    "skill.rollback", "skill.uninstall", "skill.invoke"
+  ]),
   capabilities: z.array(CapabilitySchema).max(64),
   dependencies: z.array(SkillDependencySchema).max(128),
   permissions: z.array(CapabilitySchema).max(64),

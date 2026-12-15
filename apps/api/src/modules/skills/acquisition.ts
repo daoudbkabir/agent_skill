@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, realpath, rm } from "node:fs/promises";
+import { mkdir, open, realpath, rm, lstat } from "node:fs/promises";
 import { dirname, posix, resolve, sep } from "node:path";
 import { z } from "zod";
 import { canonicalJson, FileSkillRegistry } from "./registry.js";
@@ -13,10 +13,14 @@ interface GitHubFetcher {
 }
 
 const PERMISSIVE_LICENSES = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Unlicense", "CC0-1.0"]);
-const ALLOWED_FILES = /^(skill\.json|readme(?:\..*)?|license(?:\..*)?|copying(?:\..*)?|package\.json|package-lock\.json|\.gitignore|\.npmignore|[^/]+\.(?:js|cjs|mjs|ts|json|md|txt|ya?ml|toml))$/i;
+const ALLOWED_FILES = /^(skill\.json|readme(?:\.[a-z0-9]+)?|license(?:\.[a-z0-9]+)?|copying(?:\.[a-z0-9]+)?|package\.json|package-lock\.json|index\.(?:js|cjs|mjs|ts)|[^/]+\.(?:json|md|txt|ya?ml|toml))$/i;
 const SUSPICIOUS_PATTERNS: Array<[RegExp, string]> = [
   [/\beval\s*\(|new\s+Function\s*\(/, "Dynamic code evaluation is present."],
   [/\bchild_process\b|\bexecSync\s*\(|\bspawnSync\s*\(/, "Process execution APIs are present."],
+  [/\brequire\s*\(\s*["'](?:child_process|fs|fs\/promises|net|tls|dgram|dns|http|https|process)["']/, "Privileged or network-capable host modules are present."],
+  [/\b(?:fetch|XMLHttpRequest|WebSocket)\s*\(/, "Direct network access code is present."],
+  [/\b(?:process\.env|process\.exit|process\.binding|Deno\.|Bun\.|os\.(?:homedir|hostname|networkInterfaces))/i, "Host process or environment access is present."],
+  [/\b(?:import\s*\(|vm\.(?:run|compile)|worker_threads)\b/, "Dynamic loading or host worker APIs are present."],
   [/\bpreinstall\b|\bpostinstall\b|\binstall\s*:/, "A package installation hook is present."],
   [/\bcurl\s+|wget\s+|https?:\/\/[^"'`\s]+/i, "External download or network endpoint patterns are present."]
 ];
@@ -37,6 +41,9 @@ export class SkillAcquisitionService {
   }
 
   async install(approvalId: string, proposal: SkillProposal, expectedDigest: string, signal?: AbortSignal): Promise<SkillInstallation> {
+    if (!["skill.install", "skill.update"].includes(proposal.requestedAction)) {
+      throw new Error("This proposal is not an install or update action.");
+    }
     const storedApproval = (await this.registry.read()).approvals.find((item) => item.id === approvalId);
     if (!storedApproval || storedApproval.digest !== expectedDigest) {
       throw new Error("Installation proposal digest does not match the recorded approval.");
@@ -53,21 +60,14 @@ export class SkillAcquisitionService {
       if (!manifestFile) throw new Error("Approved repository does not contain skill.json.");
       const manifest = SkillManifestSchema.parse(JSON.parse(manifestFile.toString("utf8")));
       this.validateManifest(manifest, proposal);
+      if (createHash("sha256").update(canonicalJson(manifest)).digest("hex") !== proposal.manifestDigest) {
+        throw new Error("Manifest digest does not match the approved proposal.");
+      }
       this.validateContent(entries, contents, manifest);
       const treeDigest = createHash("sha256")
         .update(entries.map((entry) => `${entry.path}\0${entry.sha}\0${createHash("sha256").update(contents.get(entry.path)!).digest("hex")}`).sort().join("\n"))
         .digest("hex");
       const document = await this.registry.read();
-      const duplicate = document.installations.some(({ manifest: existing, state }) =>
-        existing.id === manifest.id && existing.version === manifest.version && state !== "removed"
-      );
-      if (duplicate) throw new Error("This skill ID and version are already installed.");
-      const conflicts = document.installations.filter(({ manifest: existing, state }) =>
-        state !== "removed" && existing.dependencies.some((dependency) =>
-          manifest.dependencies.some((candidate) => candidate.name === dependency.name && candidate.version !== dependency.version)
-        )
-      );
-      if (conflicts.length) throw new Error("Skill dependencies conflict with installed skill versions.");
       destination = await this.installFiles(manifest, contents);
       const installation: SkillInstallation = {
         manifest,
@@ -77,6 +77,16 @@ export class SkillAcquisitionService {
         provenance: { proposalDigest: approval.digest, treeDigest, files: entries.length }
       };
       await this.registry.update((doc) => {
+        const duplicate = doc.installations.some(({ manifest: existing, state }) =>
+          existing.id === manifest.id && existing.version === manifest.version && state !== "removed"
+        );
+        if (duplicate) throw new Error("This skill ID and version are already installed.");
+        const conflicts = doc.installations.filter(({ manifest: existing, state }) =>
+          state !== "removed" && existing.dependencies.some((dependency) =>
+            manifest.dependencies.some((candidate) => candidate.name === dependency.name && candidate.version !== dependency.version)
+          )
+        );
+        if (conflicts.length) throw new Error("Skill dependencies conflict with installed skill versions.");
         doc.installations.push(installation);
         const activity = doc.activities.find((item) => item.id === activityId);
         if (activity) { activity.state = "installed"; activity.updatedAt = new Date().toISOString(); }
@@ -184,8 +194,11 @@ export class SkillAcquisitionService {
     for (let offset = 0; offset < entries.length; offset += 8) {
       await Promise.all(entries.slice(offset, offset + 8).map(async (entry) => {
         const response = await this.github(`https://api.github.com/repos/${repository}/git/blobs/${entry.sha}`, signal);
-        const blob = await response.json() as { encoding?: string; content?: string; size?: number };
-        if (blob.encoding !== "base64" || typeof blob.content !== "string") throw new Error(`GitHub blob '${entry.path}' has an unsupported encoding.`);
+        const blob = z.object({
+          encoding: z.literal("base64"),
+          content: z.string(),
+          size: z.number().int().nonnegative().optional()
+        }).passthrough().parse(await response.json());
         const content = Buffer.from(blob.content.replace(/\s/g, ""), "base64");
         if (content.byteLength > 5 * 1024 * 1024 || (entry.size !== undefined && content.byteLength !== entry.size) ||
             (blob.size !== undefined && content.byteLength !== blob.size)) {
@@ -212,7 +225,7 @@ export class SkillAcquisitionService {
       throw new Error(`Repository contains a symlink, executable, submodule, or unsupported tree entry: '${entry.path}'.`);
     }
     const leaf = entry.path.split("/").at(-1) ?? "";
-    if (!ALLOWED_FILES.test(leaf) || entry.path.split("/").some((part) => part.startsWith("." ) && ![".gitignore", ".npmignore"].includes(part))) {
+    if (entry.path.includes("/") || !ALLOWED_FILES.test(leaf) || entry.path.split("/").some((part) => part.startsWith("." ) && ![".gitignore", ".npmignore"].includes(part))) {
       throw new Error(`Repository contains an unexpected file: '${entry.path}'.`);
     }
     if (!/^[a-f0-9]{40}$/.test(entry.sha)) throw new Error(`Repository file '${entry.path}' has an invalid Git object ID.`);
@@ -224,6 +237,13 @@ export class SkillAcquisitionService {
     const folder = `${manifest.id}-${manifest.version}-${manifest.source.commit.slice(0, 12)}`;
     const destination = resolve(this.root, folder);
     if (!destination.startsWith(`${this.root}${sep}`)) throw new Error("Installation path escapes the skill root.");
+    try {
+      await lstat(destination);
+      throw new Error("This skill ID and version are already installed.");
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("already installed")) throw error;
+      if (error && typeof error === "object" && "code" in error && error.code !== "ENOENT") throw error;
+    }
     await mkdir(destination, { mode: 0o700 });
     try {
       for (const [path, content] of contents) {

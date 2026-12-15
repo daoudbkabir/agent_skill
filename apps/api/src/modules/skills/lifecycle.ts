@@ -10,6 +10,8 @@ import type { SkillAcquisitionService } from "./acquisition.js";
 import { FileSkillRegistry, digestProposal } from "./registry.js";
 import { detectCapabilityGaps } from "./discovery.js";
 import { assertJsonSchema } from "./schema-validation.js";
+import { createHash } from "node:crypto";
+import { canonicalJson } from "./registry.js";
 import type { SkillInstallation, SkillProposal } from "./types.js";
 
 export class SkillLifecycleService {
@@ -30,7 +32,7 @@ export class SkillLifecycleService {
 
   async requestEnableApproval(skillId: string, version: string, explanation: string, ttlMs?: number): Promise<{ id: string; digest: string }> {
     const installation = await this.find(skillId, version);
-    const approval = await this.registry.requestApproval(this.proposalFor(installation, explanation), ttlMs);
+    const approval = await this.registry.requestApproval(this.proposalFor(installation, explanation, "skill.enable"), ttlMs);
     return { id: approval.id, digest: approval.digest };
   }
 
@@ -49,6 +51,7 @@ export class SkillLifecycleService {
     const approval = document.approvals.find((item) => item.id === approvalId);
     if (!approval) throw new Error("Enable approval was not found.");
     if (approval.digest !== expectedDigest) throw new Error("Enable approval digest does not match the proposal.");
+    if (approval.proposal.requestedAction !== "skill.enable") throw new Error("Approval is not bound to an enable action.");
     this.assertProposalMatches(approval.proposal, installation);
     await this.registry.consumeApproval(approvalId, approval.proposal);
     const current = await this.registry.update((doc) => {
@@ -75,8 +78,26 @@ export class SkillLifecycleService {
   }
 
   async disable(skillId: string, version: string): Promise<SkillInstallation> {
-    return this.registry.update((document) => {
-      const item = this.requireInstallation(document.installations, skillId, version);
+    throw new Error("Disable requires an explicit approval; use requestDisableApproval.");
+  }
+
+  async requestDisableApproval(skillId: string, version: string, explanation: string, ttlMs?: number): Promise<{ id: string; digest: string }> {
+    const installation = await this.find(skillId, version);
+    const approval = await this.registry.requestApproval(this.proposalFor(installation, explanation, "skill.disable"), ttlMs);
+    return { id: approval.id, digest: approval.digest };
+  }
+
+  async disableApproved(skillId: string, version: string, approvalId: string, expectedDigest: string): Promise<SkillInstallation> {
+    const installation = await this.find(skillId, version);
+    const document = await this.registry.read();
+    const approval = document.approvals.find((item) => item.id === approvalId);
+    if (!approval || approval.digest !== expectedDigest || approval.proposal.requestedAction !== "skill.disable") {
+      throw new Error("A matching explicit disable approval is required.");
+    }
+    this.assertProposalMatches(approval.proposal, installation);
+    await this.registry.consumeApproval(approvalId, approval.proposal);
+    return this.registry.update((doc) => {
+      const item = this.requireInstallation(doc.installations, skillId, version);
       if (item.state !== "enabled") throw new Error(`Cannot disable a skill in state '${item.state}'.`);
       item.state = "disabled";
       return item;
@@ -92,7 +113,7 @@ export class SkillLifecycleService {
     if (!this.acquisition) throw new Error("Skill acquisition is not configured.");
     if (oldSkillId !== newSkillId) throw new Error("A skill update must retain the same skill ID.");
     const previous = await this.find(oldSkillId, oldVersion);
-    if (previous.state === "enabled") await this.disable(oldSkillId, oldVersion);
+    if (previous.state === "enabled") await this.disableInternal(oldSkillId, oldVersion);
     try {
       const acquired = await this.acquisition.install(approvalId, proposal, digest, signal);
       if (acquired.manifest.id !== newSkillId || acquired.manifest.version !== newVersion) {
@@ -108,7 +129,7 @@ export class SkillLifecycleService {
   async requestRollbackApproval(skillId: string, currentVersion: string, previousVersion: string, explanation: string, ttlMs?: number): Promise<{ id: string; digest: string }> {
     await this.find(skillId, currentVersion);
     const target = await this.find(skillId, previousVersion);
-    const approval = await this.registry.requestApproval(this.proposalFor(target, explanation), ttlMs);
+    const approval = await this.registry.requestApproval(this.proposalFor(target, explanation, "skill.rollback"), ttlMs);
     return { id: approval.id, digest: approval.digest };
   }
 
@@ -119,9 +140,10 @@ export class SkillLifecycleService {
     const document = await this.registry.read();
     const approval = document.approvals.find((item) => item.id === approvalId);
     if (!approval || approval.digest !== expectedDigest) throw new Error("A matching explicit rollback approval is required.");
+    if (approval.proposal.requestedAction !== "skill.rollback") throw new Error("Approval is not bound to a rollback action.");
     this.assertProposalMatches(approval.proposal, target);
     await this.registry.consumeApproval(approvalId, approval.proposal);
-    if (current.state === "enabled") await this.disable(skillId, currentVersion);
+    if (current.state === "enabled") await this.disableInternal(skillId, currentVersion);
     const enabled = await this.registry.update((doc) => {
       const item = this.requireInstallation(doc.installations, skillId, previousVersion);
       item.state = "enabled";
@@ -136,6 +158,7 @@ export class SkillLifecycleService {
     const document = await this.registry.read();
     const approval = document.approvals.find((item) => item.id === approvalId);
     if (!approval || approval.digest !== expectedDigest) throw new Error("A matching explicit uninstall approval is required.");
+    if (approval.proposal.requestedAction !== "skill.uninstall") throw new Error("Approval is not bound to an uninstall action.");
     this.assertProposalMatches(approval.proposal, installation);
     await this.registry.consumeApproval(approvalId, approval.proposal);
     const path = resolve(this.root, `${skillId}-${version}-${installation.manifest.source.commit.slice(0, 12)}`);
@@ -149,7 +172,7 @@ export class SkillLifecycleService {
 
   async requestUninstallApproval(skillId: string, version: string, explanation: string, ttlMs?: number): Promise<{ id: string; digest: string }> {
     const installation = await this.find(skillId, version);
-    const approval = await this.registry.requestApproval(this.proposalFor(installation, explanation), ttlMs);
+    const approval = await this.registry.requestApproval(this.proposalFor(installation, explanation, "skill.uninstall"), ttlMs);
     return { id: approval.id, digest: approval.digest };
   }
 
@@ -223,6 +246,15 @@ export class SkillLifecycleService {
     });
   }
 
+  private async disableInternal(skillId: string, version: string): Promise<SkillInstallation> {
+    return this.registry.update((document) => {
+      const item = this.requireInstallation(document.installations, skillId, version);
+      if (item.state !== "enabled") throw new Error(`Cannot disable a skill in state '${item.state}'.`);
+      item.state = "disabled";
+      return item;
+    });
+  }
+
   private registerTool(manifest: SkillInstallation["manifest"]): void {
     const toolId = `skill.${manifest.id}.invoke`;
     if (this.registeredTools.has(toolId)) return;
@@ -267,7 +299,11 @@ export class SkillLifecycleService {
     return result;
   }
 
-  private proposalFor(installation: SkillInstallation, explanation: string): SkillProposal {
+  private proposalFor(
+    installation: SkillInstallation,
+    explanation: string,
+    requestedAction: SkillProposal["requestedAction"] = "skill.enable"
+  ): SkillProposal {
     return {
       repository: installation.manifest.source.repository,
       commit: installation.manifest.source.commit,
@@ -275,6 +311,8 @@ export class SkillLifecycleService {
       capabilities: installation.manifest.capabilities,
       dependencies: installation.manifest.dependencies,
       permissions: installation.manifest.permissions,
+      manifestDigest: createHash("sha256").update(canonicalJson(installation.manifest)).digest("hex"),
+      requestedAction,
       explanation,
       securityFindings: ["Installed source was checked against the supported manifest and content policy."],
       limitations: []
@@ -282,8 +320,14 @@ export class SkillLifecycleService {
   }
 
   private assertProposalMatches(proposal: SkillProposal, installation: SkillInstallation): void {
-    const expected = this.proposalFor(installation, proposal.explanation);
-    if (digestProposal(expected) !== digestProposal(proposal)) {
+    const manifestDigest = createHash("sha256").update(canonicalJson(installation.manifest)).digest("hex");
+    if (proposal.repository !== installation.manifest.source.repository ||
+        proposal.commit !== installation.manifest.source.commit ||
+        proposal.license !== installation.manifest.license ||
+        proposal.manifestDigest !== manifestDigest ||
+        canonicalJson(proposal.capabilities) !== canonicalJson(installation.manifest.capabilities) ||
+        canonicalJson(proposal.dependencies) !== canonicalJson(installation.manifest.dependencies) ||
+        canonicalJson(proposal.permissions) !== canonicalJson(installation.manifest.permissions)) {
       throw new Error("Approval does not match the exact installed skill artifact and requested permissions.");
     }
   }

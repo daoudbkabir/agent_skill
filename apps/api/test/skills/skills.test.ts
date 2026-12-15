@@ -11,14 +11,33 @@ import {
   GitHubSkillDiscovery,
   SkillAcquisitionService,
   SkillManifestSchema,
+  canonicalJson,
+  evaluateCandidateScore,
+  matchCapability,
   type SkillProposal
 } from "../../src/modules/skills/index.js";
 
 const commit = "a".repeat(40);
+const defaultManifestDigest = createHash("sha256").update(canonicalJson({
+  id: "safe-skill",
+  version: "1.0.0",
+  name: "Safe Skill",
+  description: "A declarative worker adapter.",
+  source: { repository: "owner/safe-skill", commit },
+  license: "MIT",
+  capabilities: ["skills.echo"],
+  inputSchema: { type: "object" },
+  outputSchema: { type: "object" },
+  dependencies: [],
+  runtime: { kind: "worker-operation", operation: "echo" },
+  permissions: ["skills.echo"]
+})).digest("hex");
 const proposal: SkillProposal = {
   repository: "owner/safe-skill",
   commit,
   license: "MIT",
+  manifestDigest: defaultManifestDigest,
+  requestedAction: "skill.install",
   capabilities: ["skills.echo"],
   dependencies: [],
   permissions: ["skills.echo"],
@@ -44,6 +63,10 @@ function manifest(sourceProposal: SkillProposal = proposal, version = "1.0.0", o
     runtime: { kind: "worker-operation", operation },
     permissions: [permission]
   };
+}
+
+function digestManifest(value: Record<string, unknown>): string {
+  return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }
 
 function makeFetcher(files = new Map([
@@ -95,6 +118,35 @@ test("reports missing capabilities from enabled skills and registered tools only
   });
 });
 
+test("matches structured capabilities exactly and rejects incidental or partial keywords", () => {
+  assert.equal(matchCapability("filesystem.write", "filesystem.write"), "exact");
+  assert.equal(matchCapability("filesystem_write", "filesystem-write"), "exact");
+  assert.equal(matchCapability("filesystem.write", "filesystem"), "namespace");
+  assert.equal(matchCapability("filesystem.read", "write"), "none");
+  assert.equal(matchCapability("browser", "filesystem.write"), "none");
+  assert.equal(matchCapability("filesystem.writer", "filesystem.write"), "none");
+});
+
+test("scores compatibility independently from stars and penalizes missing evidence", () => {
+  const strong = evaluateCandidateScore({
+    exactCapabilityMatches: 1, namespaceCapabilityMatches: 0, taskMatches: 4,
+    totalTaskTerms: 4, stars: 1000, ageMonths: 2, license: "MIT",
+    hasReadme: true, testFileCount: 8, testConfigCount: 2,
+    dependencyCount: 2, runtimeSupported: true, hasRelease: true
+  });
+  const weak = evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0,
+    totalTaskTerms: 4, stars: 100000, ageMonths: 36, license: "NOASSERTION",
+    hasReadme: false, testFileCount: 0, testConfigCount: 0,
+    dependencyCount: 50, runtimeSupported: false, hasRelease: false
+  });
+  assert.ok(strong.score > weak.score);
+  assert.ok((strong.breakdown.stars ?? 0) <= 2);
+  assert.ok((strong.breakdown.exactCapabilities ?? 0) > (weak.breakdown.exactCapabilities ?? 0));
+  assert.ok((weak.breakdown.incompatibilityPenalty ?? 0) < 0);
+  assert.ok((weak.breakdown.missingDocumentationPenalty ?? 0) < 0);
+});
+
 test("ranks GitHub candidates using compatibility, maintenance, stars and permissive license", async () => {
   const calls: string[] = [];
   const fetcher = async (input: string | URL | Request): Promise<Response> => {
@@ -110,7 +162,61 @@ test("ranks GitHub candidates using compatibility, maintenance, stars and permis
       : new Response("no release", { status: 404 });
     if (url.includes("/git/trees/")) return Response.json({
       truncated: false,
-      tree: [{ path: "README.md" }, { path: "tests/example.test.js" }, { path: "package.json" }]
+      tree: [
+        {
+          path: "skill.json",
+          sha: createHash("sha1").update(`blob ${Buffer.from(JSON.stringify({
+            id: "filesystem-skill",
+            version: "1.0.0",
+            name: "Filesystem Skill",
+            description: "filesystem echo",
+            source: { repository: name === "match" ? "owner/match" : "owner/weak", commit: (name === "match" ? "b" : "c").repeat(40) },
+            license: name === "match" ? "MIT" : "NOASSERTION",
+            capabilities: ["filesystem.write"],
+            inputSchema: { type: "object" },
+            outputSchema: { type: "object" },
+            dependencies: [],
+            runtime: { kind: "worker-operation", operation: "filesystem.write" },
+            permissions: ["filesystem.write"]
+          })).length}\0`).update(JSON.stringify({
+            id: "filesystem-skill",
+            version: "1.0.0",
+            name: "Filesystem Skill",
+            description: "filesystem echo",
+            source: { repository: name === "match" ? "owner/match" : "owner/weak", commit: (name === "match" ? "b" : "c").repeat(40) },
+            license: name === "match" ? "MIT" : "NOASSERTION",
+            capabilities: ["filesystem.write"],
+            inputSchema: { type: "object" },
+            outputSchema: { type: "object" },
+            dependencies: [],
+            runtime: { kind: "worker-operation", operation: "filesystem.write" },
+            permissions: ["filesystem.write"]
+          })).digest("hex"),
+          mode: "100644",
+          type: "blob"
+        },
+        { path: "README.md", sha: "2".repeat(40), mode: "100644", type: "blob" },
+        { path: "tests/example.test.js", sha: "3".repeat(40), mode: "100644", type: "blob" },
+        { path: "package.json", sha: "4".repeat(40), mode: "100644", type: "blob" }
+      ]
+    });
+    if (url.includes("/git/blobs/")) return Response.json({
+      encoding: "base64",
+      content: Buffer.from(JSON.stringify({
+        id: "filesystem-skill",
+        version: "1.0.0",
+        name: "Filesystem Skill",
+        description: "filesystem echo",
+        source: { repository: name === "match" ? "owner/match" : "owner/weak", commit: (name === "match" ? "b" : "c").repeat(40) },
+        license: name === "match" ? "MIT" : "NOASSERTION",
+        capabilities: ["filesystem.write"],
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object" },
+        dependencies: [],
+        runtime: { kind: "worker-operation", operation: "filesystem.write" },
+        permissions: ["filesystem.write"]
+      })).toString("base64"),
+      size: 400
     });
     return Response.json([{ sha: (name === "match" ? "b" : "c").repeat(40), commit: { committer: { date: "2026-12-01T00:00:00Z" } } }]);
   };
@@ -119,10 +225,41 @@ test("ranks GitHub candidates using compatibility, maintenance, stars and permis
   assert.equal(candidates[0]?.license, "MIT");
   assert.equal(candidates[0]?.commit, "b".repeat(40));
   assert.equal(candidates[0]?.latestRelease?.tag, "v1.0.0");
-  assert.ok(candidates[0]!.evidence.some((item) => item.includes("Test-related files")));
+  assert.ok(candidates[0]!.evidence.some((item) => item.includes("Test-file paths")));
   assert.ok(candidates[0]!.score > candidates[1]!.score);
   assert.ok(calls.length >= 3);
   assert.ok(candidates[0]!.limitations.some((item) => item.includes("not been downloaded")));
+});
+
+test("rejects repositories whose capabilities are not verified by skill.json", async () => {
+  const fetcher = async (input: string | URL | Request): Promise<Response> => {
+    const url = String(input);
+    if (url.includes("/search/repositories")) return Response.json({ items: [{
+      full_name: "owner/keyword-only",
+      html_url: "https://github.com/owner/keyword-only",
+      description: "filesystem.write workflow and browser automation",
+      stargazers_count: 5000,
+      pushed_at: "2026-12-01T00:00:00Z",
+      license: { spdx_id: "MIT" },
+      topics: ["filesystem-write"]
+    }] });
+    if (url.includes("/commits?")) return Response.json([{
+      sha: "5".repeat(40),
+      commit: { committer: { date: "2026-12-01T00:00:00Z" } }
+    }]);
+    if (url.includes("/releases/latest")) return new Response("no release", { status: 404 });
+    if (url.includes("/git/trees/")) return Response.json({
+      truncated: false,
+      sha: "6".repeat(40),
+      tree: [{ path: "README.md", sha: "7".repeat(40), mode: "100644", type: "blob" }]
+    });
+    return new Response("not found", { status: 404 });
+  };
+  const candidates = await new GitHubSkillDiscovery(undefined, fetcher).search(
+    "write a local file",
+    ["filesystem.write"]
+  );
+  assert.deepEqual(candidates, []);
 });
 
 test("rejects malformed or malicious skill manifests before accepting them", () => {
@@ -216,7 +353,8 @@ test("rejects a mismatched pinned revision, license, symlink entry, and unsuppor
       return new SkillAcquisitionService(registry, join(root, "installed"), undefined, source)
         .install(approval.id, candidate, approval.digest);
     };
-    const candidate: SkillProposal = { ...proposal, repository: "owner/revision-check", commit: "d".repeat(40) };
+    let candidate: SkillProposal = { ...proposal, repository: "owner/revision-check", commit: "d".repeat(40) };
+    candidate = { ...candidate, manifestDigest: digestManifest(manifest(candidate)) };
     const revisionFiles = new Map([
       ["skill.json", Buffer.from(JSON.stringify(manifest(candidate)))],
       ["LICENSE", Buffer.from("MIT License\nPermission is hereby granted, free of charge.")],
@@ -232,7 +370,8 @@ test("rejects a mismatched pinned revision, license, symlink entry, and unsuppor
     };
     await assert.rejects(    () => installAttempt(candidate, wrongRevision), /tree does not match the approved commit/);
 
-    const licenseCandidate = { ...candidate, repository: "owner/license-check", commit: "f".repeat(40) };
+    let licenseCandidate: SkillProposal = { ...candidate, repository: "owner/license-check", commit: "f".repeat(40) };
+    licenseCandidate = { ...licenseCandidate, manifestDigest: digestManifest(manifest(licenseCandidate)) };
     const licenseFiles = new Map([
       ["skill.json", Buffer.from(JSON.stringify(manifest(licenseCandidate)))],
       ["LICENSE", Buffer.from("GPL version 3")],
@@ -243,7 +382,8 @@ test("rejects a mismatched pinned revision, license, symlink entry, and unsuppor
       /license file is missing or does not match/
     );
 
-    const linkCandidate = { ...candidate, repository: "owner/link-check", commit: "1".repeat(40) };
+    let linkCandidate: SkillProposal = { ...candidate, repository: "owner/link-check", commit: "1".repeat(40) };
+    linkCandidate = { ...linkCandidate, manifestDigest: digestManifest(manifest(linkCandidate)) };
     const linkFiles = new Map([
       ["skill.json", Buffer.from(JSON.stringify(manifest(linkCandidate)))],
       ["LICENSE", Buffer.from("MIT License\nPermission is hereby granted, free of charge.")]
@@ -253,7 +393,7 @@ test("rejects a mismatched pinned revision, license, symlink entry, and unsuppor
     );
     await assert.rejects(() => installAttempt(linkCandidate, linkTree), /symlink/);
 
-    const dependencyCandidate = {
+    let dependencyCandidate: SkillProposal = {
       ...candidate,
       repository: "owner/dependency-check",
       commit: "2".repeat(40),
@@ -263,6 +403,7 @@ test("rejects a mismatched pinned revision, license, symlink entry, and unsuppor
       ...manifest(dependencyCandidate),
       dependencies: dependencyCandidate.dependencies
     };
+    dependencyCandidate = { ...dependencyCandidate, manifestDigest: digestManifest(dependencyManifest) };
     const dependencyFiles = new Map([
       ["skill.json", Buffer.from(JSON.stringify(dependencyManifest))],
       ["LICENSE", Buffer.from("MIT License\nPermission is hereby granted, free of charge.")],
@@ -296,8 +437,10 @@ test("uses a persistent registry and prevents duplicate installs", async () => {
 
 test("rolls back to a previously installed version only after approval", async () => {
   const root = await mkdtemp(join(tmpdir(), "skills-rollback-"));
-  const v1Proposal: SkillProposal = { ...proposal, commit: "3".repeat(40), explanation: "Install first revision." };
-  const v2Proposal: SkillProposal = { ...proposal, commit: "4".repeat(40), explanation: "Install second revision." };
+  let v1Proposal: SkillProposal = { ...proposal, commit: "3".repeat(40), explanation: "Install first revision." };
+  v1Proposal = { ...v1Proposal, manifestDigest: digestManifest(manifest(v1Proposal, "1.0.0")) };
+  let v2Proposal: SkillProposal = { ...proposal, commit: "4".repeat(40), requestedAction: "skill.update", explanation: "Install second revision." };
+  v2Proposal = { ...v2Proposal, manifestDigest: digestManifest(manifest(v2Proposal, "2.0.0")) };
   const filesFor = (candidate: SkillProposal, version: string) => new Map([
     ["skill.json", Buffer.from(JSON.stringify(manifest(candidate, version)))],
     ["LICENSE", Buffer.from("MIT License\nPermission is hereby granted, free of charge.")],
@@ -385,6 +528,18 @@ test("enables only after a separate approval, enforces declared capabilities, an
     assert.ok(audit.some((item) => item.outcome === "permission_allowed"));
     assert.ok(audit.some((item) => item.toolId === "skill.safe-skill.invoke" && item.outcome === "executed"));
 
+    await assert.rejects(
+      () => activeRuntime.skills.lifecycle.disable("safe-skill", "1.0.0"),
+      /requires an explicit approval/
+    );
+    const disableApproval = await activeRuntime.skills.lifecycle.requestDisableApproval("safe-skill", "1.0.0", "Disable this reviewed skill.");
+    await activeRuntime.skills.registry.decideApproval(disableApproval.id, "approved", "human", disableApproval.digest);
+    await assert.rejects(
+      () => activeRuntime.skills.lifecycle.disableApproved("safe-skill", "1.0.0", disableApproval.id, "f".repeat(64)),
+      /matching explicit disable approval/
+    );
+    await activeRuntime.skills.lifecycle.disableApproved("safe-skill", "1.0.0", disableApproval.id, disableApproval.digest);
+
     await writeFile(join(skillRoot, "unrelated.txt"), "preserve");
     const uninstallApproval = await activeRuntime.skills.lifecycle.requestUninstallApproval("safe-skill", "1.0.0", "Remove this skill only.");
     await activeRuntime.skills.registry.decideApproval(uninstallApproval.id, "approved", "human", uninstallApproval.digest);
@@ -401,12 +556,13 @@ test("keeps skill filesystem execution inside the invoking task workspace", asyn
   const root = await mkdtemp(join(tmpdir(), "skills-isolation-"));
   const workspaceRoot = join(root, "workspaces");
   const skillRoot = join(root, "skills");
-  const fileProposal: SkillProposal = {
+  let fileProposal: SkillProposal = {
     ...proposal,
     repository: "owner/reader-skill",
     capabilities: ["filesystem.read"],
     permissions: ["filesystem.read"]
   };
+  fileProposal = { ...fileProposal, manifestDigest: digestManifest(manifest(fileProposal, "1.0.0", "filesystem.read", "filesystem.read")) };
   const skillFiles = new Map([
     ["skill.json", Buffer.from(JSON.stringify(manifest(fileProposal, "1.0.0", "filesystem.read", "filesystem.read")))],
     ["LICENSE", Buffer.from("MIT License\nPermission is hereby granted, free of charge.")],

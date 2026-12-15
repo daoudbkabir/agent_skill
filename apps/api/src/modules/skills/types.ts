@@ -65,6 +65,11 @@ export const SkillProposalSchema = z.object({
   repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   commit: z.string().regex(/^[a-f0-9]{40}$/),
   license: z.string().min(1).max(128),
+  manifestDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  requestedAction: z.enum([
+    "skill.install", "skill.enable", "skill.disable", "skill.update",
+    "skill.rollback", "skill.uninstall", "skill.invoke"
+  ]),
   capabilities: z.array(capabilitySchema).max(64),
   dependencies: z.array(SkillDependencySchema).max(128),
   permissions: z.array(capabilitySchema).max(64),

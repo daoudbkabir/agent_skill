@@ -4,7 +4,9 @@
 
 ## Trust and lifecycle
 
-The skills module separates GitHub discovery from acquisition. Discovery reads repository metadata, the latest commit, release metadata, and the recursive tree listing. It ranks task/capability term overlap, recent maintenance, a recent release, and an allowlisted license; stars are only a supporting signal. Results include evidence and explicit limitations. File names do not prove that tests pass or that a repository is safe.
+The skills module separates GitHub discovery from acquisition. Discovery reads repository metadata, the latest commit, release metadata, and the recursive tree listing. A repository is not returned unless `skill.json` is present at the pinned commit, validates against the manifest schema, matches the repository and commit, and declares a capability that exactly or structurally matches a requested capability. Capability identifiers are normalized across dots, underscores, and hyphens; incidental description keywords are never converted into capabilities. Partial namespace matches (for example `filesystem` matching `filesystem.write`) are lower-confidence than exact matches.
+
+Candidate scores combine independent signals: verified exact/namespace capability declarations, task metadata overlap, recent maintenance, stars as a small supporting signal, SPDX license compatibility, README presence, test-file/config presence, dependency complexity, and controlled-runtime compatibility. Stars never dominate the score. Missing README, test evidence, release, or a supported runtime reduces the score; unsupported/incompatible information is clearly marked unknown or missing. The returned evidence includes the score breakdown. File and README presence proves only presence, not quality or safety. GitHub repository search does not verify a vulnerability history or execute tests.
 
 Discovery must never install or enable a skill. The stateful registry records each repository/commit as `discovered`, then `proposed` when an approval proposal is created. The lifecycle is:
 
@@ -16,7 +18,7 @@ installed/disabled -> removed (approved uninstall)
 any acquisition/validation failure -> failed
 ```
 
-Installation and enabling are separate explicit approvals. The proposal digest is SHA-256 over canonical JSON of the complete proposal: repository, pinned commit, license, capabilities, dependencies, permissions, explanation, findings, and limitations. Approval decisions and consumption check that digest, expiry, status, and exact artifact. An approval is single-use. The approval actor must be supplied by trusted server-side identity code; it must not be trusted from a client request.
+Installation, enabling, disabling, updating, rollback, uninstall, and invocation-sensitive actions use separate explicit approvals where the operation is consequential. The proposal digest is SHA-256 over canonical JSON of the complete proposal: repository, pinned commit, license, manifest digest, requested action, capabilities, dependencies, permissions, explanation, findings, and limitations. Approval decisions and consumption check the digest, expiry, status, requested action, and exact artifact. An approval is single-use and cannot authorize another action or artifact. The approval actor must be supplied by trusted server-side identity code; it must not be trusted from a client request.
 
 ## Acquisition and manifest
 
@@ -42,7 +44,7 @@ Installation and enabling are separate explicit approvals. The proposal digest i
 }
 ```
 
-The manifest source must exactly equal the approved repository and commit. Capabilities, dependency list, and permissions must exactly equal the proposal. Required capabilities must be declared as permissions. JSON Schema support is intentionally limited to a validated subset (basic types, properties, required, items, enums, and simple bounds); unsupported keywords fail validation.
+The manifest source must exactly equal the approved repository and commit. A canonical SHA-256 manifest digest must exactly equal the proposal. Capabilities, dependency list, and permissions must exactly equal the proposal. Required capabilities must be declared as permissions. JSON Schema support is intentionally limited to a validated subset (basic types, properties, required, items, enums, and simple bounds); unsupported keywords fail validation.
 
 The default accepted SPDX licenses are MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, Unlicense, and CC0-1.0. The source must include a matching license file. The GitHub commit, tree entries, and SHA-1 Git blob object IDs are verified. Symlinks, executable files, submodules, traversal paths, unsupported/binary files, oversized or truncated trees, duplicate skill versions, package lifecycle hooks, development dependencies, and suspicious executable-code patterns are rejected. Installed scripts are never executed. Third-party dependencies are currently rejected rather than installed.
 
@@ -63,7 +65,7 @@ The implementation is available through `createWorkerRuntime()`:
 - `skills.registry.decideApproval(id, "approved" | "rejected", trustedActor, digest)` records an exact human decision.
 - `skills.acquisition.install(id, proposal, digest, signal?)` consumes approval, acquires and validates the pinned source, and records provenance.
 - `skills.lifecycle.requestEnableApproval(...)` and `enable(...)` require a separate exact approval.
-- `skills.lifecycle.disable(...)`, `update(...)`, `requestRollbackApproval(...)` / `rollback(...)`, and `requestUninstallApproval(...)` / `uninstall(...)` manage lifecycle.
+- `skills.lifecycle.requestDisableApproval(...)` / `disableApproved(...)`, `update(...)`, `requestRollbackApproval(...)` / `rollback(...)`, and `requestUninstallApproval(...)` / `uninstall(...)` manage lifecycle. Direct disable is denied and requires approval.
 - `skills.lifecycle.invoke(...)` executes only an enabled skill through a worker and declared capabilities.
 
 The shared package `@agent-skill/contracts` defines the discovery, gap-report, candidate, proposal, and approval decision shapes. `apps/api/src/server.ts` currently exposes only `GET /health`; there are deliberately no unauthenticated discovery, install, approval, or invocation routes. Add authenticated ownership checks and a trusted human approval UI/API before exposing these methods.
