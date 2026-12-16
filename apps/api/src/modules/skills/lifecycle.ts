@@ -168,8 +168,10 @@ export class SkillLifecycleService {
   }
 
   async requestRollbackApproval(skillId: string, currentVersion: string, previousVersion: string, explanation: string, ttlMs?: number): Promise<{ id: string; digest: string }> {
-    await this.find(skillId, currentVersion);
+    const current = await this.find(skillId, currentVersion);
+    if (current.state !== "enabled") throw new Error("Rollback source version must be the currently enabled version.");
     const target = await this.find(skillId, previousVersion);
+    if (target.state === "enabled") throw new Error("Rollback target is already enabled.");
     const approval = await this.registry.requestApproval(this.proposalFor(target, explanation, "skill.rollback"), ttlMs);
     return { id: approval.id, digest: approval.digest };
   }
@@ -177,7 +179,14 @@ export class SkillLifecycleService {
   async rollback(skillId: string, currentVersion: string, previousVersion: string, approvalId: string, expectedDigest: string): Promise<SkillInstallation> {
     const target = await this.find(skillId, previousVersion);
     const current = await this.find(skillId, currentVersion);
+    if (current.state !== "enabled") throw new Error("Rollback source version must be the currently enabled version.");
+    if (target.state === "enabled") throw new Error("Rollback target is already enabled.");
     if (target.validationStatus !== "valid" || target.state === "removed") throw new Error("Rollback target is not an available validated installation.");
+    const anotherEnabledVersion = (await this.registry.read()).installations.some((item) =>
+      item.manifest.id === skillId && item.manifest.version !== currentVersion &&
+      item.manifest.version !== previousVersion && item.state === "enabled"
+    );
+    if (anotherEnabledVersion) throw new Error("Cannot roll back while another version of this skill is enabled.");
     const document = await this.registry.read();
     const approval = document.approvals.find((item) => item.id === approvalId);
     if (!approval || approval.digest !== expectedDigest) throw new Error("A matching explicit rollback approval is required.");
