@@ -302,10 +302,13 @@ export class SkillLifecycleService {
   }
 
   private async enablePreviousAfterFailure(previous: SkillInstallation): Promise<void> {
-    await this.registry.update((document) => {
+    const restored = await this.registry.update((document) => {
       const item = this.requireInstallation(document.installations, previous.manifest.id, previous.manifest.version);
       if (item.state === "disabled") item.state = "enabled";
+      if (item.state !== "enabled") throw new Error("Previous skill version could not be restored after a failed update.");
+      return item;
     });
+    this.registerTool(restored.manifest);
   }
 
   private async removeFailedTarget(target: SkillInstallation): Promise<void> {
