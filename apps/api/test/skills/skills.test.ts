@@ -545,6 +545,10 @@ test("rolls back to a previously installed version only after approval", async (
       /disabled|Only enabled/
     );
 
+    await assert.rejects(
+      () => runtime.skills.lifecycle.requestRollbackApproval("safe-skill", "1.0.0", "2.0.0", "Reject rollback from a non-active version."),
+      /currently enabled/
+    );
     const rollback = await runtime.skills.lifecycle.requestRollbackApproval("safe-skill", "2.0.0", "1.0.0", "Restore reviewed first revision.");
     await runtime.skills.registry.decideApproval(rollback.id, "approved", "human", rollback.digest);
     const restored = await runtime.skills.lifecycle.rollback("safe-skill", "2.0.0", "1.0.0", rollback.id, rollback.digest);
