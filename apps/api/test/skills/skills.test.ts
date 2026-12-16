@@ -607,6 +607,57 @@ test("rejects capability-changing updates and failed updates preserve the active
   }
 });
 
+test("restores the previous version tool registration when update acquisition fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "skills-update-restore-"));
+  const runtime = createWorkerRuntime({
+    workspaceRoot: join(root, "workspaces"),
+    skillRoot: join(root, "skills"),
+    skillFetcher: makeFetcher()
+  });
+  try {
+    const installApproval = await runtime.skills.registry.requestApproval(proposal);
+    await runtime.skills.registry.decideApproval(installApproval.id, "approved", "human", installApproval.digest);
+    await runtime.skills.acquisition.install(installApproval.id, proposal, installApproval.digest);
+
+    const enableApproval = await runtime.skills.lifecycle.requestEnableApproval("safe-skill", "1.0.0", "Enable the existing version.");
+    await runtime.skills.registry.decideApproval(enableApproval.id, "approved", "human", enableApproval.digest);
+    await runtime.skills.lifecycle.enable("safe-skill", "1.0.0", enableApproval.id, enableApproval.digest);
+
+    const nextProposal: SkillProposal = {
+      ...proposal,
+      manifestVersion: "2.0.0",
+      commit: "7".repeat(40),
+      requestedAction: "skill.update"
+    };
+    nextProposal.manifestDigest = digestManifest(manifest(nextProposal, "2.0.0"));
+    const updateApproval = await runtime.skills.registry.requestApproval(nextProposal);
+    await runtime.skills.registry.decideApproval(updateApproval.id, "approved", "human", updateApproval.digest);
+
+    await assert.rejects(() => runtime.skills.lifecycle.update(
+      "safe-skill", "1.0.0", "safe-skill", "2.0.0",
+      updateApproval.id, nextProposal, updateApproval.digest
+    ));
+
+    const active = await runtime.skills.registry.read();
+    assert.equal(active.installations.find((item) => item.manifest.version === "1.0.0")?.state, "enabled");
+
+    await runtime.session.startTask("update-recovery-task");
+    runtime.capabilities.grant({
+      taskId: "update-recovery-task", agentId: "agent", capability: "skills.echo", grantedBy: "policy"
+    });
+    const result = await runtime.skills.lifecycle.invoke({
+      skillId: "safe-skill", version: "1.0.0", taskId: "update-recovery-task",
+      agentId: "agent", actorId: "human", operation: "echo", input: { value: "restored" }
+    });
+    assert.deepEqual(result, {
+      skillId: "safe-skill", version: "1.0.0", operation: "echo", result: { value: "restored" }
+    });
+  } finally {
+    await runtime.shutdown();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("strictly binds update approvals to skill.update and exact target fields", async () => {
   const root = await mkdtemp(join(tmpdir(), "skills-update-approval-"));
   const runtime = createWorkerRuntime({ workspaceRoot: join(root, "workspaces"), skillRoot: join(root, "skills"), skillFetcher: makeFetcher() });
