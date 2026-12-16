@@ -193,11 +193,21 @@ export class SkillLifecycleService {
     if (approval.proposal.requestedAction !== "skill.rollback") throw new Error("Approval is not bound to a rollback action.");
     this.assertProposalMatches(approval.proposal, target);
     await this.registry.consumeApproval(approvalId, approval.proposal);
-    if (current.state === "enabled") await this.disableInternal(skillId, currentVersion);
     const enabled = await this.registry.update((doc) => {
-      const item = this.requireInstallation(doc.installations, skillId, previousVersion);
-      item.state = "enabled";
-      return item;
+      const currentItem = this.requireInstallation(doc.installations, skillId, currentVersion);
+      const targetItem = this.requireInstallation(doc.installations, skillId, previousVersion);
+      if (currentItem.state !== "enabled") throw new Error("Rollback source version must be the currently enabled version.");
+      if (targetItem.state === "enabled" || targetItem.validationStatus !== "valid" || targetItem.state === "removed") {
+        throw new Error("Rollback target is not an available inactive validated installation.");
+      }
+      const anotherEnabledVersion = doc.installations.some((item) =>
+        item.manifest.id === skillId && item.manifest.version !== currentVersion &&
+        item.manifest.version !== previousVersion && item.state === "enabled"
+      );
+      if (anotherEnabledVersion) throw new Error("Cannot roll back while another version of this skill is enabled.");
+      currentItem.state = "disabled";
+      targetItem.state = "enabled";
+      return targetItem;
     });
     this.unregisterTool(current.manifest);
     this.registerTool(enabled.manifest);
