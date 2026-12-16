@@ -75,7 +75,7 @@ export function evaluateCandidateScore(input: CandidateScoreInput): { score: num
     testConfigs: input.testConfigCount > 0 ? 3 : 0,
     dependencies: input.dependencyCount === 0 ? 5 : Math.max(0, 5 - input.dependencyCount),
     runtime: input.runtimeSupported ? 5 : 0,
-    missingTestPenalty: input.testFileCount && input.testConfigCount ? 0 : -4,
+    missingTestPenalty: input.testFileCount > 0 && input.testConfigCount > 0 ? 0 : -4,
     missingDocumentationPenalty: input.hasReadme ? 0 : -8,
     missingReleasePenalty: input.hasRelease ? 0 : -3,
     unsupportedRuntimePenalty: input.runtimeSupported ? 0 : -30,
