@@ -158,6 +158,11 @@ test("scores test files and test configuration independently", () => {
     }).breakdown.testFiles,
     0
   );
+  assert.equal(evaluateCandidateScore({
+    exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
+    stars: 0, ageMonths: 36, license: "MIT", hasReadme: true,
+    testFileCount: -4, testConfigCount: -2, dependencyCount: 0, runtimeSupported: true, hasRelease: true
+  }).breakdown.missingTestPenalty, -4);
   const five = evaluateCandidateScore({
     exactCapabilityMatches: 0, namespaceCapabilityMatches: 0, taskMatches: 0, totalTaskTerms: 0,
     stars: 0, ageMonths: 36, license: "NOASSERTION", hasReadme: false,
