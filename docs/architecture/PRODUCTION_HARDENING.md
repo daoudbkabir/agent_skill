@@ -1,6 +1,6 @@
 # Production Hardening Roadmap
 
-**Status:** In progress. The HTTP response-header baseline is implemented; this document tracks the remaining production gates. Passing unit tests does not make the platform production-ready.
+**Status:** In progress. The HTTP response-header baseline and an initial PostgreSQL task repository are implemented. The database adapter is not wired into API runtime yet; passing unit tests does not make the platform production-ready.
 
 ## Milestone 7 — HTTP boundary baseline
 
@@ -27,9 +27,15 @@ These headers are a baseline for the current JSON-only API. They are not authent
 - Add login/session lifecycle, token rotation, revocation, and security tests.
 
 ### 2. Durable transactional persistence
-- Select and document a supported database (PostgreSQL is the default candidate).
+Implemented foundation:
+- PostgreSQL 17 is the documented database target for the first durable storage slice.
+- `PostgresTaskRepository` stores task records in JSONB and uses a transaction with `SELECT FOR UPDATE` for cross-process task mutation serialization.
+- An idempotent initial schema setup command and optional Compose PostgreSQL service are available. This is not yet a versioned migration ledger.
+
+Remaining:
+- Wire the PostgreSQL adapter into API runtime with explicit configuration and safe startup/shutdown lifecycle.
 - Add versioned migrations and least-privilege database credentials.
-- Persist tasks, events, capability grants, approvals, skill registry metadata, and audit records.
+- Persist approvals, capability grants, skill registry metadata, and audit records.
 - Consume approvals with a single conditional database transaction so concurrent API replicas cannot replay one approval.
 - Add restart, concurrent-consumer, migration, backup, and restore tests.
 
