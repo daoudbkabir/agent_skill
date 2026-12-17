@@ -8,7 +8,7 @@ An open-source, approval-first AI agent workspace. The project is being develope
 
 - npm workspaces monorepo
 - Shared TypeScript configuration
-- Fastify API with validated environment configuration
+- Fastify API with validated environment configuration and restrictive baseline HTTP security headers
 - Stateful task orchestration core with bounded parallel agent execution
 - Task lifecycle, cancellation, shared context, and event history
 - Internal OpenAI-compatible model gateway with free-first routing, retries, timeout, fallback, and circuit breaking
@@ -23,6 +23,8 @@ The model gateway and security/approval engine are internal services. No unauthe
 
 Dynamic skill discovery, approval, pinned acquisition, lifecycle management, and worker-only invocation are available as internal services. No public skill endpoints or UI are exposed; see [Dynamic Skills](docs/architecture/DYNAMIC_SKILLS.md) for the manifest, approval flow, local storage setup, and security limitations.
 
+The current HTTP header baseline is documented in [Production Hardening](docs/architecture/PRODUCTION_HARDENING.md). It does not provide authentication or make the platform production-ready.
+
 ## Repository layout
 
 ```text
@@ -33,7 +35,7 @@ packages/
   contracts/           Shared runtime schemas and TypeScript types
 docs/
   architecture/        Architecture decisions and system boundaries
-  decisions/           Project decision log
+  decisions/           Architecture decision log
 ```
 
 ## Requirements
@@ -80,4 +82,4 @@ Never commit credentials, access tokens, personal data, or real environment file
 
 ## Roadmap
 
-See [Architecture](docs/architecture/OVERVIEW.md), [Model Gateway](docs/architecture/MODEL_GATEWAY.md), [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md), [Dynamic Skills](docs/architecture/DYNAMIC_SKILLS.md), and [Decision log](docs/decisions/DECISIONS.md).
+See [Architecture](docs/architecture/OVERVIEW.md), [Model Gateway](docs/architecture/MODEL_GATEWAY.md), [Security & Approvals](docs/architecture/SECURITY_APPROVALS.md), [Dynamic Skills](docs/architecture/DYNAMIC_SKILLS.md), [Production Hardening](docs/architecture/PRODUCTION_HARDENING.md), and [Decision log](docs/decisions/DECISIONS.md).
