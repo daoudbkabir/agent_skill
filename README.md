@@ -25,6 +25,8 @@ Dynamic skill discovery, approval, pinned acquisition, lifecycle management, and
 
 The current HTTP header baseline is documented in [Production Hardening](docs/architecture/PRODUCTION_HARDENING.md). It does not provide authentication or make the platform production-ready.
 
+An initial PostgreSQL task repository and schema setup are available as a persistence foundation. The adapter is not yet wired into API runtime; see [PostgreSQL Task Persistence](docs/architecture/POSTGRES_TASK_PERSISTENCE.md) for setup and limitations.
+
 ## Repository layout
 
 ```text
