@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type { Pool } from "pg";
 import { PostgresTaskRepository } from "../../src/modules/persistence/postgres-task-repository.js";
 import { INITIAL_SCHEMA_SQL } from "../../src/modules/persistence/migrate.js";
-import { TaskNotFoundError, type TaskRecord } from "../../src/modules/tasks/repository.js";
+import { TaskNotFoundError } from "../../src/modules/tasks/repository.js";
+import type { TaskRecord } from "../../src/modules/tasks/types.js";
 
 function createTask(): TaskRecord {
   return {
