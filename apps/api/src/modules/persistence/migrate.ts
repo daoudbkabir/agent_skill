@@ -19,13 +19,16 @@ CREATE INDEX IF NOT EXISTS agent_tasks_status_created_at_idx
 `;
 
 export async function migrate(pool: Pool): Promise<void> {
-  await pool.query("BEGIN");
+  const client = await pool.connect();
   try {
-    await pool.query(INITIAL_SCHEMA_SQL);
-    await pool.query("COMMIT");
+    await client.query("BEGIN");
+    await client.query(INITIAL_SCHEMA_SQL);
+    await client.query("COMMIT");
   } catch (error) {
-    await pool.query("ROLLBACK").catch(() => undefined);
+    await client.query("ROLLBACK").catch(() => undefined);
     throw error;
+  } finally {
+    client.release();
   }
 }
 
