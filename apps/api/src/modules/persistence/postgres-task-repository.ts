@@ -1,10 +1,12 @@
-import { Pool, type PoolClient } from "pg";
+import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import {
   TaskConflictError,
   TaskNotFoundError,
   type TaskRepository
 } from "../tasks/repository.js";
 import type { TaskRecord } from "../tasks/types.js";
+
+interface TaskRow extends QueryResultRow { record: TaskRecord }
 
 const TASK_COLUMNS = `id, status, version, created_at, updated_at, record`;
 
@@ -39,7 +41,7 @@ export class PostgresTaskRepository implements TaskRepository {
   }
 
   async get(taskId: string): Promise<TaskRecord | null> {
-    const result = await this.pool.query<{ record: TaskRecord }>(
+    const result = await this.pool.query<TaskRow>(
       "SELECT record FROM agent_tasks WHERE id = $1",
       [taskId]
     );
@@ -48,7 +50,7 @@ export class PostgresTaskRepository implements TaskRepository {
 
   async list(limit = 50): Promise<TaskRecord[]> {
     const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 100));
-    const result = await this.pool.query<{ record: TaskRecord }>(
+    const result = await this.pool.query<TaskRow>(
       "SELECT record FROM agent_tasks ORDER BY created_at DESC, id DESC LIMIT $1",
       [safeLimit]
     );
@@ -84,7 +86,7 @@ export class PostgresTaskRepository implements TaskRepository {
   }
 
   private async selectForUpdate(client: PoolClient, taskId: string): Promise<TaskRecord | null> {
-    const result = await client.query<{ record: TaskRecord }>(
+    const result = await client.query<TaskRow>(
       "SELECT record FROM agent_tasks WHERE id = $1 FOR UPDATE",
       [taskId]
     );
