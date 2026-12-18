@@ -1,6 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { buildServer } from "../src/server.js";
+import { InMemoryTaskRepository } from "../src/modules/tasks/repository.js";
 
 const app = await buildServer();
 
@@ -13,6 +14,7 @@ test("GET /health returns service health", async () => {
   const body = response.json();
   assert.equal(body.status, "ok");
   assert.equal(body.service, "agent-skill-api");
+  assert.equal(body.persistence, "memory");
   assert.equal(typeof body.timestamp, "string");
 });
 
@@ -35,4 +37,18 @@ test("unknown routes also receive baseline security headers", async () => {
   assert.equal(response.headers["x-content-type-options"], "nosniff");
   assert.equal(response.headers["content-security-policy"]?.includes("default-src 'none'"), true);
   assert.equal(response.headers["cache-control"], "no-store");
+});
+
+test("server exposes an injected task repository to internal modules", async () => {
+  const repository = new InMemoryTaskRepository();
+  const customApp = await buildServer({ taskRepository: repository });
+  try {
+    assert.equal(customApp.taskRepository, repository);
+    assert.equal(customApp.persistenceMode, "custom");
+    await customApp.ready();
+    const response = await customApp.inject({ method: "GET", url: "/health" });
+    assert.equal(response.json().persistence, "custom");
+  } finally {
+    await customApp.close();
+  }
 });
