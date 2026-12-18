@@ -20,8 +20,8 @@ const action: ToolAction = {
 };
 
 async function setup(now: () => Date = () => new Date()) {
-  const capabilities = new CapabilityPolicy(now);
-  await await capabilities.grant({
+  const capabilities = new CapabilityPolicy(undefined, now);
+  await capabilities.grant({
     taskId: "task-1",
     agentId: "agent-1",
     capability: "filesystem.write",
@@ -179,7 +179,7 @@ test("prevents one task or agent from using another task's capability grant", as
 
 test("prevents capability escalation and enforces grant expiry", async () => {
   let clock = new Date("2026-12-15T00:00:00.000Z");
-  const policy = new CapabilityPolicy(() => clock);
+  const policy = new CapabilityPolicy(undefined, () => clock);
   await policy.grant({
     taskId: "task-1",
     agentId: "agent-1",
