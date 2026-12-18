@@ -15,13 +15,20 @@ export interface BuildServerOptions {
 }
 
 export async function buildServer(options: BuildServerOptions = {}) {
-  const persistence = options.taskRepository ? {
-    repository: options.taskRepository,
-    approvalRepository: options.approvalRepository ?? new InMemoryApprovalRepository(),
-    auditLog: options.auditLog ?? new InMemoryAuditLog(),
-    approvals: new ApprovalService(options.approvalRepository ?? new InMemoryApprovalRepository()),
-    mode: "custom" as const, close: async () => undefined
-  } : await createTaskPersistence(options.databaseUrl ?? config.DATABASE_URL);
+  let persistence;
+  if (options.taskRepository) {
+    const approvalRepository = options.approvalRepository ?? new InMemoryApprovalRepository();
+    persistence = {
+      repository: options.taskRepository,
+      approvalRepository,
+      approvals: new ApprovalService(approvalRepository),
+      auditLog: options.auditLog ?? new InMemoryAuditLog(),
+      mode: "custom" as const,
+      close: async () => undefined
+    };
+  } else {
+    persistence = await createTaskPersistence(options.databaseUrl ?? config.DATABASE_URL);
+  }
 
   const app = Fastify({ logger: { level: config.LOG_LEVEL }, trustProxy: false, bodyLimit: 1_048_576 });
   app.decorate("taskRepository", persistence.repository);
@@ -32,19 +39,32 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.addHook("onClose", async () => persistence.close());
 
   app.addHook("onSend", async (_request, reply, payload) => {
-    reply.header("X-Content-Type-Options", "nosniff").header("X-Frame-Options", "DENY")
-      .header("Referrer-Policy", "no-referrer").header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    reply.header("X-Content-Type-Options", "nosniff")
+      .header("X-Frame-Options", "DENY")
+      .header("Referrer-Policy", "no-referrer")
+      .header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
       .header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
       .header("Cache-Control", "no-store");
     return payload;
   });
-  try { await registerHealthRoutes(app); return app; }
-  catch (error) { await app.close(); throw error; }
+
+  try {
+    await registerHealthRoutes(app);
+    return app;
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
 }
 
 async function main(): Promise<void> {
   const app = await buildServer();
-  try { await app.listen({ host: config.HOST, port: config.PORT }); }
-  catch (error) { app.log.error(error); process.exitCode = 1; await app.close(); }
+  try {
+    await app.listen({ host: config.HOST, port: config.PORT });
+  } catch (error) {
+    app.log.error(error);
+    process.exitCode = 1;
+    await app.close();
+  }
 }
-if (import.meta.url === `file://${process.argv[1]}`) await main();
+if (import.meta.url === "file://" + process.argv[1]) await main();
