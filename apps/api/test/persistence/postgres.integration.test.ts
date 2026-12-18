@@ -17,6 +17,7 @@ test("PostgreSQL persists capability grants across repository instances and enfo
   const taskId = `integration-${randomUUID()}`;
   try {
     await migrate(poolA);
+    await migrate(poolB); // Idempotent when multiple API instances start together.
     const policyA = new CapabilityPolicy(new PostgresCapabilityGrantRepository(poolA));
     const policyB = new CapabilityPolicy(new PostgresCapabilityGrantRepository(poolB));
     const grant = await policyA.grant({
