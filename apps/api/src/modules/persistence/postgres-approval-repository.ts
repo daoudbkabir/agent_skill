@@ -1,4 +1,4 @@
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { SecurityError, type ApprovalRecord, type ApprovalRepository, type ApprovalStatus } from "../security/types.js";
 
 function recordFromRow(row: { record: ApprovalRecord | string }): ApprovalRecord {
