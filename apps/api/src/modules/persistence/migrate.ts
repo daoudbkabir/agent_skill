@@ -30,18 +30,47 @@ CREATE TABLE IF NOT EXISTS agent_audit_events (
 );
 CREATE INDEX IF NOT EXISTS agent_audit_events_task_at_idx ON agent_audit_events (task_id, at ASC, id ASC);
 CREATE INDEX IF NOT EXISTS agent_audit_events_agent_at_idx ON agent_audit_events (agent_id, at ASC, id ASC);
+
+CREATE TABLE IF NOT EXISTS agent_capability_grants (
+  task_id TEXT NOT NULL, agent_id TEXT NOT NULL, capability TEXT NOT NULL,
+  granted_by TEXT NOT NULL, granted_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ,
+  record JSONB NOT NULL,
+  PRIMARY KEY (task_id, agent_id, capability),
+  CONSTRAINT agent_capability_grants_record_matches CHECK (
+    record->>'taskId' = task_id AND record->>'agentId' = agent_id AND record->>'capability' = capability
+  )
+);
+CREATE INDEX IF NOT EXISTS agent_capability_grants_expiry_idx ON agent_capability_grants (expires_at)
+  WHERE expires_at IS NOT NULL;
 `;
 
 export async function migrate(pool: Pool): Promise<void> {
   const client = await pool.connect();
-  try { await client.query("BEGIN"); await client.query(INITIAL_SCHEMA_SQL); await client.query("COMMIT"); }
-  catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
-  finally { client.release(); }
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(731904281)");
+    await client.query(`CREATE TABLE IF NOT EXISTS agent_schema_migrations (
+      version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`);
+    const applied = await client.query("SELECT version FROM agent_schema_migrations WHERE version = 1");
+    if (applied.rowCount === 0) {
+      // Idempotent DDL also upgrades databases created by the earlier unversioned migration.
+      await client.query(INITIAL_SCHEMA_SQL);
+      await client.query("INSERT INTO agent_schema_migrations (version, name) VALUES (1, 'initial_persistence_schema')");
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
+
 async function main(): Promise<void> {
   if (!config.DATABASE_URL) throw new Error("DATABASE_URL is required to run database migrations.");
   const pool = new Pool({ connectionString: config.DATABASE_URL, max: 2 });
-  try { await migrate(pool); process.stdout.write("Database schema is up to date.\\n"); }
+  try { await migrate(pool); process.stdout.write("Database migrations are up to date.\\n"); }
   finally { await pool.end(); }
 }
 if (import.meta.url === `file://${process.argv[1]}`) await main();
