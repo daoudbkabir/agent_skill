@@ -167,11 +167,11 @@ test("cancels an approved but unused approval and prevents later consumption", a
 
 test("prevents one task or agent from using another task's capability grant", async () => {
   const { capabilities } = await setup();
-  assert.throws(
+  await assert.rejects(
     () => capabilities.assertAllowed({ ...action, taskId: "different-task" }),
     (error: unknown) => error instanceof SecurityError && error.code === "CAPABILITY_DENIED"
   );
-  assert.throws(
+  await assert.rejects(
     () => capabilities.assertAllowed({ ...action, agentId: "different-agent" }),
     (error: unknown) => error instanceof SecurityError && error.code === "CAPABILITY_DENIED"
   );
@@ -187,12 +187,12 @@ test("prevents capability escalation and enforces grant expiry", async () => {
     grantedBy: "policy-engine",
     expiresAt: "2026-12-15T00:00:01.000Z"
   });
-  assert.throws(
+  await assert.rejects(
     () => policy.assertAllowed(action),
     (error: unknown) => error instanceof SecurityError && error.code === "CAPABILITY_DENIED"
   );
   clock = new Date("2026-12-15T00:00:02.000Z");
-  assert.throws(
+  await assert.rejects(
     () => policy.assertAllowed({ ...action, capability: "filesystem.read" }),
     (error: unknown) => error instanceof SecurityError && error.code === "CAPABILITY_DENIED"
   );
