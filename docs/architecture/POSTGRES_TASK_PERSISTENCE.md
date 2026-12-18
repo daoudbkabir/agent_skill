@@ -19,8 +19,8 @@ This milestone adds the first durable storage adapter for task records.
 
 ## Important limitations
 
-- The API still constructs no task routes and does not select this adapter at runtime. Existing in-memory behavior remains the default until explicit application wiring is completed.
+- API startup now selects the PostgreSQL adapter when `DATABASE_URL` is set, verifies connectivity and the migrated `agent_tasks` table, and exposes the repository to internal modules as `app.taskRepository`. Without `DATABASE_URL`, it deliberately uses the in-memory adapter. A configured but unavailable or unmigrated database causes startup to fail rather than silently losing durability.
 - Approval records, audit events, and capability grants remain in-memory.
-- There is no automatic migration on API startup.
+- Migrations are intentionally not run automatically on API startup; deploy the schema with the explicit migration command before starting the API.
 - Configure database TLS, backups, credential rotation, network policy, and least-privilege database roles before production use.
 - This is a storage foundation, not a production-ready deployment.
