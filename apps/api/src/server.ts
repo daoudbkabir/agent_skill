@@ -3,7 +3,8 @@ import { config } from "./config.js";
 import type { TaskRepository } from "./modules/tasks/repository.js";
 import { ApprovalService, InMemoryApprovalRepository } from "./modules/security/approvals.js";
 import { InMemoryAuditLog } from "./modules/security/audit.js";
-import type { AuditLog, ApprovalRepository } from "./modules/security/types.js";
+import type { AuditLog, ApprovalRepository, CapabilityGrantRepository } from "./modules/security/types.js";
+import { CapabilityPolicy, InMemoryCapabilityGrantRepository } from "./modules/security/capabilities.js";
 import { createTaskPersistence } from "./modules/persistence/runtime.js";
 import { registerHealthRoutes } from "./routes/health.js";
 
@@ -11,6 +12,7 @@ export interface BuildServerOptions {
   taskRepository?: TaskRepository;
   approvalRepository?: ApprovalRepository;
   auditLog?: AuditLog;
+  capabilityGrantRepository?: CapabilityGrantRepository;
   databaseUrl?: string;
 }
 
@@ -23,6 +25,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
       approvalRepository,
       approvals: new ApprovalService(approvalRepository),
       auditLog: options.auditLog ?? new InMemoryAuditLog(),
+      capabilityGrantRepository: options.capabilityGrantRepository ?? new InMemoryCapabilityGrantRepository(),
+      capabilities: new CapabilityPolicy(options.capabilityGrantRepository ?? new InMemoryCapabilityGrantRepository()),
       mode: "custom" as const,
       close: async () => undefined
     };
@@ -36,6 +40,8 @@ export async function buildServer(options: BuildServerOptions = {}) {
   app.decorate("approvalRepository", persistence.approvalRepository);
   app.decorate("approvalService", persistence.approvals);
   app.decorate("auditLog", persistence.auditLog);
+  app.decorate("capabilityGrantRepository", persistence.capabilityGrantRepository);
+  app.decorate("capabilityPolicy", persistence.capabilities);
   app.addHook("onClose", async () => persistence.close());
 
   app.addHook("onSend", async (_request, reply, payload) => {
