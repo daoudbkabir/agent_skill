@@ -48,6 +48,8 @@ test("server exposes an injected task repository to internal modules", async () 
     assert.ok(customApp.approvalRepository);
     assert.ok(customApp.approvalService);
     assert.ok(customApp.auditLog);
+    assert.ok(customApp.capabilityGrantRepository);
+    assert.ok(customApp.capabilityPolicy);
     await customApp.ready();
     const response = await customApp.inject({ method: "GET", url: "/health" });
     assert.equal(response.json().persistence, "custom");
