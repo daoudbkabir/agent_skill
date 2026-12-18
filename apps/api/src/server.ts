@@ -1,16 +1,36 @@
 import Fastify from "fastify";
 import { config } from "./config.js";
+import type { TaskRepository } from "./modules/tasks/repository.js";
+import { createTaskPersistence } from "./modules/persistence/runtime.js";
 import { registerHealthRoutes } from "./routes/health.js";
 
-export async function buildServer() {
+export interface BuildServerOptions {
+  /** Test or embedding override. Production should use DATABASE_URL. */
+  taskRepository?: TaskRepository;
+  databaseUrl?: string;
+}
+
+export async function buildServer(options: BuildServerOptions = {}) {
+  const persistence = options.taskRepository
+    ? {
+        repository: options.taskRepository,
+        mode: "custom" as const,
+        close: async () => undefined
+      }
+    : await createTaskPersistence(options.databaseUrl ?? config.DATABASE_URL);
+
   const app = Fastify({
     logger: { level: config.LOG_LEVEL },
     trustProxy: false,
     bodyLimit: 1_048_576
   });
 
-  // The API currently serves JSON health endpoints only. Keep browser-facing
-  // content execution disabled until an authenticated web surface is introduced.
+  app.decorate("taskRepository", persistence.repository);
+  app.decorate("persistenceMode", persistence.mode);
+  app.addHook("onClose", async () => persistence.close());
+
+  // The API currently serves JSON endpoints only. Keep browser-facing content
+  // execution disabled until an authenticated web surface is introduced.
   app.addHook("onSend", async (_request, reply, payload) => {
     reply
       .header("X-Content-Type-Options", "nosniff")
@@ -22,8 +42,13 @@ export async function buildServer() {
     return payload;
   });
 
-  await registerHealthRoutes(app);
-  return app;
+  try {
+    await registerHealthRoutes(app);
+    return app;
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
 }
 
 async function main(): Promise<void> {
