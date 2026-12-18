@@ -41,6 +41,13 @@ export interface CapabilityGrant {
   taskId: string; agentId: string; capability: string; grantedBy: string;
   grantedAt: string; expiresAt: string | null;
 }
+
+export interface CapabilityGrantRepository {
+  grant(record: CapabilityGrant): Promise<CapabilityGrant>;
+  revoke(taskId: string, agentId: string, capability: string): Promise<boolean>;
+  get(taskId: string, agentId: string, capability: string): Promise<CapabilityGrant | null>;
+  list(taskId: string, agentId: string): Promise<CapabilityGrant[]>;
+}
 export interface ToolExecutionContext { taskId: string; agentId: string; toolId: string; signal?: AbortSignal; }
 export type ToolHandler<T = unknown> = (args: Record<string, unknown>, context: ToolExecutionContext) => Promise<T>;
 
