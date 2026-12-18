@@ -1,6 +1,6 @@
 # Production Hardening Roadmap
 
-**Status:** In progress. The HTTP response-header baseline and an initial PostgreSQL task repository are implemented. The database adapter is not wired into API runtime yet; passing unit tests does not make the platform production-ready.
+**Status:** In progress. The HTTP response-header baseline and PostgreSQL task repository are implemented and the API now selects the configured adapter at startup. Approval and audit persistence are still pending; passing unit tests does not make the platform production-ready.
 
 ## Milestone 7 — HTTP boundary baseline
 
@@ -33,7 +33,6 @@ Implemented foundation:
 - An idempotent initial schema setup command and optional Compose PostgreSQL service are available. This is not yet a versioned migration ledger.
 
 Remaining:
-- Wire the PostgreSQL adapter into API runtime with explicit configuration and safe startup/shutdown lifecycle.
 - Add versioned migrations and least-privilege database credentials.
 - Persist approvals, capability grants, skill registry metadata, and audit records.
 - Consume approvals with a single conditional database transaction so concurrent API replicas cannot replay one approval.
@@ -64,4 +63,4 @@ A production release requires all of the following:
 
 ## Current deployment warning
 
-The repository is still an early-development platform. The API currently exposes only a health endpoint; task execution, model gateway, approval, and skill lifecycle are internal services. The existing worker process boundary is not a hardened OS/container sandbox. Do not expose tool execution to public traffic or deploy this as a production multi-user service yet.
+The repository is still an early-development platform. The API currently exposes only a health endpoint; task execution, model gateway, approval, and skill lifecycle are internal services. The task repository is registered for internal modules but no task HTTP routes are exposed. The existing worker process boundary is not a hardened OS/container sandbox. Do not expose tool execution to public traffic or deploy this as a production multi-user service yet.
