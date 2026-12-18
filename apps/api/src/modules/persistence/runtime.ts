@@ -37,8 +37,9 @@ export async function createTaskPersistence(databaseUrl?: string): Promise<TaskP
   try {
     await pool.query("SELECT 1");
     const schema = await pool.query("SELECT to_regclass('public.agent_tasks') AS tasks, to_regclass('public.agent_approvals') AS approvals, to_regclass('public.agent_audit_events') AS audit, to_regclass('public.agent_capability_grants') AS grants, to_regclass('public.agent_schema_migrations') AS migrations");
+    const migrationVersion = await pool.query("SELECT COALESCE(MAX(version), 0) AS version FROM agent_schema_migrations");
     const row = schema.rows[0];
-    if (!row?.tasks || !row?.approvals || !row?.audit || !row?.grants || !row?.migrations) {
+    if (!row?.tasks || !row?.approvals || !row?.audit || !row?.grants || !row?.migrations || Number(migrationVersion.rows[0]?.version ?? 0) < 1) {
       throw new Error("PostgreSQL schema is incomplete. Run the API db:migrate command before starting the server.");
     }
     const approvalRepository = new PostgresApprovalRepository(pool);
