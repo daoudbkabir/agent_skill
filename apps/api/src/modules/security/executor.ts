@@ -82,7 +82,7 @@ export class SecureToolExecutor {
     const action = ToolActionSchema.parse(actionInput);
     const digest = digestToolAction(action);
     try {
-      this.capabilities.assertAllowed(action);
+      await this.capabilities.assertAllowed(action);
     } catch (error) {
       await this.writeAudit(action, actorId, "blocked", null, "Capability policy denied the approval request.", digest);
       throw error;
@@ -122,7 +122,7 @@ export class SecureToolExecutor {
     const digest = digestToolAction(action);
 
     try {
-      this.capabilities.assertAllowed(action);
+      await this.capabilities.assertAllowed(action);
     } catch (error) {
       await this.writeAudit(action, request.actorId, "blocked", request.approvalId ?? null, "Capability policy denied tool execution.", digest);
       throw error;
@@ -166,7 +166,7 @@ export class SecureToolExecutor {
     };
     try {
       // Re-check after asynchronous approval handling and immediately before dispatch.
-      this.capabilities.assertAllowed(action);
+      await this.capabilities.assertAllowed(action);
       if (request.signal?.aborted) throw new Error("Tool execution was cancelled before dispatch.");
       const result = await registration.handler(action.arguments, context) as T;
       await this.writeAudit(action, request.actorId, "executed", consumedApproval?.id ?? null, "Tool execution completed.", digest);
