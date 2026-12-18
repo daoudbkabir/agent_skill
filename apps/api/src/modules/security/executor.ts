@@ -1,7 +1,7 @@
 import { ApprovalService } from "./approvals.js";
 import { digestToolAction } from "./action-digest.js";
 import { CapabilityPolicy } from "./capabilities.js";
-import { InMemoryAuditLog } from "./audit.js";
+import type { AuditLog } from "./types.js";
 import {
   CapabilitySchema,
   SecurityError,
@@ -57,7 +57,7 @@ export class SecureToolExecutor {
   constructor(
     private readonly capabilities: CapabilityPolicy,
     private readonly approvals: ApprovalService,
-    private readonly audit: InMemoryAuditLog,
+    private readonly audit: AuditLog,
     private readonly approvalPolicy: ApprovalPolicy = new SensitiveCapabilityApprovalPolicy()
   ) {}
 
