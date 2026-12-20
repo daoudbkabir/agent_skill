@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { PostgresApprovalRepository } from "../../src/modules/persistence/postgres-approval-repository.js";
 import { PostgresAuditLog } from "../../src/modules/persistence/postgres-audit-log.js";
 import { INITIAL_SCHEMA_SQL } from "../../src/modules/persistence/migrate.js";
@@ -103,7 +103,9 @@ test("PostgreSQL audit log appends and filters structured events without raw arg
 
 test("schema defines durable approval and append-only audit tables with lookup indexes", () => {
   assert.match(INITIAL_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS agent_approvals/);
-  assert.match(INITIAL_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS agent_audit_events/);\n  assert.match(INITIAL_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS agent_capability_grants/);
+  assert.match(INITIAL_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS agent_audit_events/);
+  assert.match(INITIAL_SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS agent_capability_grants/);
   assert.match(INITIAL_SCHEMA_SQL, /agent_approvals_action_digest_idx/);
-  assert.match(INITIAL_SCHEMA_SQL, /agent_audit_events_task_at_idx/);\n  assert.match(INITIAL_SCHEMA_SQL, /agent_capability_grants_expiry_idx/);
+  assert.match(INITIAL_SCHEMA_SQL, /agent_audit_events_task_at_idx/);
+  assert.match(INITIAL_SCHEMA_SQL, /agent_capability_grants_expiry_idx/);
 });
