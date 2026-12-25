@@ -6,6 +6,9 @@ type ProviderHealth = { providerId: string; consecutiveFailures: number; circuit
 type Model = { providerId: string; modelId: string; tier: "free" | "paid"; providerPriority: number; contextLength?: number; capabilities: string[]; metadataConfidence: string };
 type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
 type DiscoveryResult = { providerId: string; status: "ok" | "error" | "disabled"; models: Model[]; discoveredAt: string; error?: string };
+type TaskAgent = { id: string; status: string; output: string | null; error: string | null };
+type TaskRecord = { id: string; prompt: string; status: string; createdAt: string; updatedAt: string; agents: TaskAgent[] };
+type TaskPlan = { title: string; summary: string; acceptanceCriteria: string[] };
 type Snapshot = { providers: Provider[]; health: ProviderHealth[]; models: Model[]; profiles: Profile[]; refreshedAt: string | null };
 
 const empty: Snapshot = { providers: [], health: [], models: [], profiles: [], refreshedAt: null };
@@ -35,14 +38,19 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [discoveryResults, setDiscoveryResults] = useState<DiscoveryResult[]>([]);
+  const [taskRecords, setTaskRecords] = useState<TaskRecord[]>([]);
+  const [taskPrompt, setTaskPrompt] = useState("");
+  const [taskBusy, setTaskBusy] = useState(false);
+  const [lastPlan, setLastPlan] = useState<TaskPlan | null>(null);
 
   const load = useCallback(async () => {
     setError("");
     try {
-      const [providerData, catalogData, benchmarkData] = await Promise.all([
+      const [providerData, catalogData, benchmarkData, taskData] = await Promise.all([
         api<{ providers: Provider[]; health: ProviderHealth[] }>("/models/providers"),
         api<{ models: Model[]; refreshedAt: string | null }>("/models/catalog"),
-        api<{ profiles: Profile[] }>("/models/benchmarks")
+        api<{ profiles: Profile[] }>("/models/benchmarks"),
+        api<{ tasks: TaskRecord[] }>("/tasks?limit=20")
       ]);
       setSnapshot({
         providers: providerData.providers,
@@ -51,6 +59,7 @@ export function App() {
         profiles: benchmarkData.profiles,
         refreshedAt: catalogData.refreshedAt
       });
+      setTaskRecords(taskData.tasks);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not connect to the local API.");
     } finally {
@@ -77,6 +86,52 @@ export function App() {
     }
   }
 
+  async function createTask() {
+    const prompt = taskPrompt.trim();
+    if (!prompt) return;
+    setTaskBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ task: TaskRecord; plan: TaskPlan; executionStarted: boolean }>("/tasks/from-prompt", { method: "POST", body: JSON.stringify({ prompt }) });
+      setLastPlan(result.plan);
+      setTaskPrompt("");
+      await load();
+      setNotice("Task planned and saved as queued. Review the plan, then choose Run task to start execution.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Task planning failed. Configure a model provider before planning.");
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
+  async function runTask(taskId: string) {
+    setTaskBusy(true);
+    setError("");
+    try {
+      await api("/tasks/" + taskId + "/run", { method: "POST", body: "{}" });
+      await load();
+      setNotice("Task execution accepted. Refresh the task list to see progress.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Task could not be started.");
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
+  async function cancelTask(taskId: string) {
+    setTaskBusy(true);
+    setError("");
+    try {
+      await api("/tasks/" + taskId + "/cancel", { method: "POST", body: "{}" });
+      await load();
+      setNotice("Cancellation requested.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Task could not be cancelled.");
+    } finally {
+      setTaskBusy(false);
+    }
+  }
   async function benchmark(model: Model) {
     const key = `${model.providerId}/${model.modelId}`;
     setRunning(key);
@@ -152,6 +207,18 @@ export function App() {
           {snapshot.profiles.length === 0 ? <div className="empty">No benchmark profiles saved. Run a benchmark against a discovered free model to create the first real result.</div> : <div className="table-wrap"><table><thead><tr><th>MODEL</th><th>TASK</th><th>SCORE</th><th>VERSION</th><th>EVALUATED</th></tr></thead><tbody>{[...snapshot.profiles].sort((a, b) => b.evaluatedAt.localeCompare(a.evaluatedAt)).map((profile, index) => <tr key={`${profile.providerId}/${profile.modelId}/${profile.taskType}/${profile.evaluatedAt}/${index}`}><td><span className="strong">{profile.modelId}</span><small className="table-sub">{profile.providerId}</small></td><td>{profile.taskType}</td><td><strong className="score">{profile.score.toFixed(1)}</strong></td><td className="mono">{profile.benchmarkVersion}</td><td>{new Date(profile.evaluatedAt).toLocaleString()}</td></tr>)}</tbody></table></div>}
         </section>
 
+        <section id="tasks" className="panel">
+          <div className="section-head"><div><h2>Task workspace</h2><p>Plan with a configured model, inspect the agents, then explicitly start execution.</p></div><span className="subtle-count">{taskRecords.length} recent tasks</span></div>
+          <label className="task-label" htmlFor="task-prompt">What should the agent team work on?</label>
+          <textarea id="task-prompt" className="task-prompt" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={20000} placeholder="Describe a research, coding, analysis or writing task..." />
+          <div className="task-actions"><button className="button primary" onClick={() => void createTask()} disabled={taskBusy || taskPrompt.trim().length === 0}>{taskBusy ? "Working…" : "Plan task"}</button><button className="button" onClick={() => void load()} disabled={taskBusy}>Refresh tasks</button></div>
+          {lastPlan && <div className="plan-preview"><strong>{lastPlan.title}</strong><p>{lastPlan.summary}</p><span>Acceptance criteria</span><ul>{lastPlan.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+          <div className="task-list">{taskRecords.length === 0 ? <div className="empty">No tasks yet. Plan a task above after configuring a model provider.</div> : taskRecords.map((task) => <article className="task-card" key={task.id}>
+            <div className="task-card-head"><div><strong>{task.prompt}</strong><small>{task.id}</small></div><span className={"task-status " + task.status}>{task.status}</span></div>
+            <div className="agent-list">{task.agents.map((agent) => <div className="agent-row" key={agent.id}><span className="agent-name">{agent.id}</span><span className={"task-status " + agent.status}>{agent.status}</span>{agent.error && <small className="agent-output">{agent.error}</small>}{agent.output && <details><summary>View output</summary><pre>{agent.output}</pre></details>}</div>)}</div>
+            <div className="task-actions">{task.status === "queued" && <button className="button small primary" disabled={taskBusy} onClick={() => void runTask(task.id)}>Run task</button>}{task.status === "running" && <button className="button small" disabled={taskBusy} onClick={() => void cancelTask(task.id)}>Cancel</button>}</div>
+          </article>)}</div>
+        </section>
         <section id="setup" className="panel setup-panel">
           <div className="eyebrow">04 / FIRST-TIME CONFIGURATION</div><h2>Connect a free model provider</h2>
           <p className="setup-intro">Provider credentials are configured on the API host, never in this browser. Choose a provider that currently offers a free tier and confirm its quota and terms before use.</p>
