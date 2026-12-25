@@ -1,4 +1,4 @@
-import { ModelDiscovery, rankModels, type DiscoveredModel, type ModelDiscoveryConfig } from "./discovery.js";
+import { ModelDiscovery, rankModels, type DiscoveredModel, type ModelBenchmarkProfile, type ModelDiscoveryConfig } from "./discovery.js";
 import { ModelGateway } from "./gateway.js";
 import { ModelGatewayConfigSchema, type ChatMessage, type ChatResult, type ModelGatewayConfig } from "./types.js";
 
@@ -36,7 +36,8 @@ export class DiscoveredModelRouter {
     private readonly gatewayConfig: ModelGatewayConfig,
     private readonly environment: NodeJS.ProcessEnv = process.env,
     private readonly request: typeof fetch = fetch,
-    private readonly cacheTtlMs = 300_000
+    private readonly cacheTtlMs = 300_000,
+    private readonly benchmarkRepository?: { list(): Promise<ModelBenchmarkProfile[]> }
   ) {
     this.discovery = new ModelDiscovery(discoveryConfig, environment, request);
   }
@@ -48,7 +49,8 @@ export class DiscoveredModelRouter {
 
   async chat(input: RoutedChatInput): Promise<RoutedChatResult> {
     const models = await this.getModels();
-    const ranked = rankModels(models, input.taskType, [], this.gatewayConfig.allowPaidProviders);
+    const benchmarks = this.benchmarkRepository ? await this.benchmarkRepository.list() : [];
+    const ranked = rankModels(models, input.taskType, benchmarks, this.gatewayConfig.allowPaidProviders);
     if (ranked.length === 0) {
       throw new Error("No eligible discovered model is available. Configure an enabled provider and verify its catalog; paid models remain disabled by default.");
     }
