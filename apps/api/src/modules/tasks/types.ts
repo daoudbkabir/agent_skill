@@ -17,6 +17,37 @@ export const CreateTaskSchema = z.object({
   }
 });
 
+export const AgentStateSchema = z.object({
+  id: z.string(),
+  instruction: z.string(),
+  status: z.enum(["pending", "running", "completed", "failed", "cancelled"]),
+  output: z.string().nullable(),
+  error: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable()
+}).strict();
+
+export const TaskEventSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  at: z.string(),
+  agentId: z.string().optional(),
+  message: z.string()
+}).strict();
+
+export const TaskRecordSchema = z.object({
+  id: z.string(),
+  prompt: z.string(),
+  status: z.enum(["queued", "running", "completed", "failed", "cancelled"]),
+  maxParallelAgents: z.number().int().min(1).max(8),
+  version: z.number().int().min(0),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  agents: z.array(AgentStateSchema),
+  sharedContext: z.record(z.string(), z.string()),
+  events: z.array(TaskEventSchema)
+}).strict();
+
 export type AgentSpec = z.infer<typeof AgentSpecSchema>;
 export type CreateTaskInput = z.infer<typeof CreateTaskSchema>;
 export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
