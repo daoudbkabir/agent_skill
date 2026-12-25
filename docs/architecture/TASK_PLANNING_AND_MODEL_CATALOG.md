@@ -6,8 +6,11 @@ Configure discovery providers with `MODEL_DISCOVERY_PROVIDERS_JSON`. Each provid
 
 - `GET /models/providers` reports configured runtime providers and circuit health.
 - `POST /models/discover` queries configured discovery catalogs.
-- Discovery is opt-in by configuration; no provider is silently added to runtime routing.
-- Paid model routing remains disabled unless separately and explicitly configured in the model gateway.
+- Discovery is opt-in by configuration; no provider is silently added to the static gateway configuration.
+- `GET /models/catalog` returns the discovered catalog (cached for five minutes; `?refresh=true` forces a refresh).
+- `POST /models/chat` selects a discovered model and invokes it through the existing gateway safety controls. The initial selector uses provider metadata only and reports `selection.basis`; it is not a quality benchmark.
+- A provider must be explicitly listed in `MODEL_DISCOVERY_PROVIDERS_JSON`. The router does not discover arbitrary internet endpoints.
+- Paid models are excluded unless `MODEL_GATEWAY_ALLOW_PAID=true` is explicitly set. A provider's reported non-zero price overrides its configured free tier.
 
 ## Prompt planning
 
