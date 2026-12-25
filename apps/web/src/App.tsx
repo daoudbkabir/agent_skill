@@ -5,10 +5,10 @@ type Provider = { id: string; model: string; tier: "free" | "paid"; enabled: boo
 type ProviderHealth = { providerId: string; consecutiveFailures: number; circuitOpenUntil: number | null; lastError: string | null };
 type Model = { providerId: string; modelId: string; tier: "free" | "paid"; providerPriority: number; contextLength?: number; capabilities: string[]; metadataConfidence: string };
 type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
+type DiscoveryResult = { providerId: string; status: "ok" | "error" | "disabled"; models: Model[]; discoveredAt: string; error?: string };
 type Snapshot = { providers: Provider[]; health: ProviderHealth[]; models: Model[]; profiles: Profile[]; refreshedAt: string | null };
 
 const empty: Snapshot = { providers: [], health: [], models: [], profiles: [], refreshedAt: null };
-const tasks = ["general", "coding", "research", "reasoning", "writing", "analysis"];
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -34,6 +34,7 @@ export function App() {
   const [running, setRunning] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [discoveryResults, setDiscoveryResults] = useState<DiscoveryResult[]>([]);
 
   const load = useCallback(async () => {
     setError("");
@@ -64,9 +65,11 @@ export function App() {
     setNotice("");
     setError("");
     try {
-      await api("/models/discover", { method: "POST", body: "{}" });
+      const result = await api<{ results: DiscoveryResult[] }>("/models/discover", { method: "POST", body: "{}" });
+      setDiscoveryResults(result.results);
       await load();
-      setNotice("Provider discovery completed. Check each provider's status below.");
+      const failed = result.results.filter((item) => item.status === "error").length;
+      setNotice(failed === 0 ? "Provider discovery completed." : "Discovery finished with " + failed + " provider error(s). Review the results below.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Discovery failed.");
     } finally {
@@ -129,6 +132,11 @@ export function App() {
             return <tr key={provider.id}><td className="strong">{provider.id}</td><td className="mono">{provider.model}</td><td><span className={`tag ${provider.tier}`}>{provider.tier}</span></td><td><span className={`status ${provider.enabled ? "online" : "off"}`}>{provider.enabled ? "Enabled" : "Disabled"}</span></td><td>{health?.consecutiveFailures ?? 0}</td></tr>;
           })}</tbody></table></div>}
         </section>
+
+        {discoveryResults.length > 0 && <section className="panel" aria-live="polite">
+          <div className="section-head"><div><h2>Latest discovery results</h2><p>Live response from each configured model catalog.</p></div><span className="subtle-count">{discoveryResults.filter((item) => item.status === "ok").length} / {discoveryResults.length} healthy</span></div>
+          <div className="table-wrap"><table><thead><tr><th>PROVIDER</th><th>RESULT</th><th>MODELS</th><th>DETAIL</th></tr></thead><tbody>{discoveryResults.map((item) => <tr key={item.providerId}><td className="strong">{item.providerId}</td><td><span className={"status " + (item.status === "ok" ? "online" : "off")}>{item.status}</span></td><td>{item.models.length}</td><td className="discovery-detail">{item.error ?? (item.status === "ok" ? "Catalog retrieved" : "Provider is disabled")}</td></tr>)}</tbody></table></div>
+        </section>}
 
         <section id="catalog" className="panel">
           <div className="section-head"><div><span className="eyebrow">02 / MODEL REGISTRY</span><h2>Discovered models</h2><p>Catalog timestamp: {time(snapshot.refreshedAt)} · Cached for five minutes.</p></div><span className="subtle-count">{snapshot.models.length} models</span></div>
