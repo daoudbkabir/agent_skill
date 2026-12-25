@@ -103,6 +103,9 @@ export class TaskOrchestrator {
         const task = await this.get(taskId);
         const agent = task.agents[index];
         if (!agent) return;
+        // A recovered task can contain completed agents. Preserve their outputs and
+        // continue with the first pending agent instead of running them twice.
+        if (agent.status !== "pending") continue;
         await this.repository.update(taskId, (current) => ({
           ...current,
           agents: current.agents.map((item) => item.id === agent.id
