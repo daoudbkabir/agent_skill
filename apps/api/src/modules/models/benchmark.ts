@@ -135,7 +135,6 @@ export class ModelBenchmarkRunner {
   async run(providerId: string, modelId: string): Promise<ModelBenchmarkRun> {
     const evaluatedAt = new Date().toISOString();
     const results: BenchmarkCaseResult[] = [];
-    const profiles: ModelBenchmarkProfile[] = [];
 
     for (const testCase of this.cases) {
       const started = performance.now();
@@ -169,20 +168,24 @@ export class ModelBenchmarkRunner {
         outputTokens,
         failedChecks
       });
-      profiles.push({
-        providerId,
-        modelId,
-        taskType: testCase.taskType,
-        score,
-        benchmarkVersion: MODEL_BENCHMARK_VERSION,
-        evaluatedAt
-      });
     }
 
     const passedCases = results.filter((result) => result.passed).length;
     const qualityScore = Math.round((passedCases / Math.max(1, results.length)) * 100);
     const averageLatency = Math.round(results.reduce((sum, result) => sum + result.latencyMs, 0) / Math.max(1, results.length));
     const score = Math.round(results.reduce((sum, result) => sum + result.score, 0) / Math.max(1, results.length));
+    const taskTypes = [...new Set(results.map((result) => result.taskType))];
+    const profiles: ModelBenchmarkProfile[] = taskTypes.map((taskType) => {
+      const taskResults = results.filter((result) => result.taskType === taskType);
+      return {
+        providerId,
+        modelId,
+        taskType,
+        score: Math.round(taskResults.reduce((sum, result) => sum + result.score, 0) / taskResults.length),
+        benchmarkVersion: MODEL_BENCHMARK_VERSION,
+        evaluatedAt
+      };
+    });
 
     return {
       providerId,
