@@ -5,12 +5,14 @@ import { registerHealthRoutes } from "./routes/health.js";
 import { registerTaskRoutes } from "./routes/tasks.js";
 import { registerPlanningRoutes } from "./routes/planning.js";
 import { registerModelCatalogRoutes } from "./routes/model-catalog.js";
+import { registerModelRoutingRoutes } from "./routes/model-routing.js";
 import { JsonlTaskRepository } from "./modules/tasks/durable-repository.js";
 import { TaskOrchestrator } from "./modules/tasks/orchestrator.js";
 import { TaskPlanner } from "./modules/tasks/planner.js";
 import { ModelGateway } from "./modules/models/gateway.js";
 import { loadModelGatewayConfig } from "./modules/models/config.js";
 import { ModelDiscovery } from "./modules/models/discovery.js";
+import { DiscoveredModelRouter } from "./modules/models/router.js";
 import { loadModelDiscoveryConfig } from "./modules/models/discovery-config.js";
 import type { AgentHandler } from "./modules/tasks/types.js";
 
@@ -29,7 +31,9 @@ export async function buildServer(options: ServerOptions = {}) {
   const dataDir = options.dataDir ?? config.DATA_DIR;
   const repository = await JsonlTaskRepository.open(join(dataDir, "tasks.jsonl"));
   const modelGateway = new ModelGateway(loadModelGatewayConfig());
-  const modelDiscovery = new ModelDiscovery(loadModelDiscoveryConfig());
+  const discoveryConfig = loadModelDiscoveryConfig();
+  const modelDiscovery = new ModelDiscovery(discoveryConfig);
+  const discoveredModelRouter = new DiscoveredModelRouter(discoveryConfig, loadModelGatewayConfig());
   const planner = new TaskPlanner(modelGateway);
   const agentHandler: AgentHandler = options.agentHandler ?? (async (input) => {
     const result = await modelGateway.chat({
@@ -59,6 +63,7 @@ export async function buildServer(options: ServerOptions = {}) {
   await registerTaskRoutes(app, orchestrator);
   await registerPlanningRoutes(app, planner, orchestrator);
   await registerModelCatalogRoutes(app, modelDiscovery, modelGateway);
+  await registerModelRoutingRoutes(app, discoveredModelRouter);
   return app;
 }
 
