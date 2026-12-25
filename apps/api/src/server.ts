@@ -6,6 +6,7 @@ import { registerTaskRoutes } from "./routes/tasks.js";
 import { registerPlanningRoutes } from "./routes/planning.js";
 import { registerModelCatalogRoutes } from "./routes/model-catalog.js";
 import { registerModelRoutingRoutes } from "./routes/model-routing.js";
+import { registerModelBenchmarkRoutes } from "./routes/model-benchmark.js";
 import { JsonlTaskRepository } from "./modules/tasks/durable-repository.js";
 import { TaskOrchestrator } from "./modules/tasks/orchestrator.js";
 import { TaskPlanner } from "./modules/tasks/planner.js";
@@ -13,6 +14,7 @@ import { ModelGateway } from "./modules/models/gateway.js";
 import { loadModelGatewayConfig } from "./modules/models/config.js";
 import { ModelDiscovery } from "./modules/models/discovery.js";
 import { DiscoveredModelRouter } from "./modules/models/router.js";
+import { JsonlModelBenchmarkRepository } from "./modules/models/benchmark.js";
 import { loadModelDiscoveryConfig } from "./modules/models/discovery-config.js";
 import type { AgentHandler } from "./modules/tasks/types.js";
 
@@ -33,7 +35,16 @@ export async function buildServer(options: ServerOptions = {}) {
   const modelGateway = new ModelGateway(loadModelGatewayConfig());
   const discoveryConfig = loadModelDiscoveryConfig();
   const modelDiscovery = new ModelDiscovery(discoveryConfig);
-  const discoveredModelRouter = new DiscoveredModelRouter(discoveryConfig, loadModelGatewayConfig());
+  const modelGatewayConfig = loadModelGatewayConfig();
+  const benchmarkRepository = new JsonlModelBenchmarkRepository(join(dataDir, "model-benchmarks.jsonl"));
+  const discoveredModelRouter = new DiscoveredModelRouter(
+    discoveryConfig,
+    modelGatewayConfig,
+    process.env,
+    fetch,
+    300_000,
+    benchmarkRepository
+  );
   const planner = new TaskPlanner(modelGateway);
   const agentHandler: AgentHandler = options.agentHandler ?? (async (input) => {
     const result = await modelGateway.chat({
@@ -64,6 +75,7 @@ export async function buildServer(options: ServerOptions = {}) {
   await registerPlanningRoutes(app, planner, orchestrator);
   await registerModelCatalogRoutes(app, modelDiscovery, modelGateway);
   await registerModelRoutingRoutes(app, discoveredModelRouter);
+  await registerModelBenchmarkRoutes(app, discoveryConfig, modelGatewayConfig, benchmarkRepository);
   return app;
 }
 
