@@ -1,13 +1,157 @@
+import { useCallback, useEffect, useState } from "react";
+import "./styles.css";
+
+type Provider = { id: string; model: string; tier: "free" | "paid"; enabled: boolean; priority: number };
+type ProviderHealth = { providerId: string; consecutiveFailures: number; circuitOpenUntil: number | null; lastError: string | null };
+type Model = { providerId: string; modelId: string; tier: "free" | "paid"; providerPriority: number; contextLength?: number; capabilities: string[]; metadataConfidence: string };
+type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
+type Snapshot = { providers: Provider[]; health: ProviderHealth[]; models: Model[]; profiles: Profile[]; refreshedAt: string | null };
+
+const empty: Snapshot = { providers: [], health: [], models: [], profiles: [], refreshedAt: null };
+const tasks = ["general", "coding", "research", "reasoning", "writing", "analysis"];
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", ...init?.headers }
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as { message?: string; error?: string };
+    throw new Error(payload.message ?? payload.error ?? `API request failed (${response.status})`);
+  }
+  return response.json() as Promise<T>;
+}
+
+function time(value: string | null): string {
+  if (!value) return "Not refreshed yet";
+  return new Date(value).toLocaleString();
+}
+
 export function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot>(empty);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [running, setRunning] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      const [providerData, catalogData, benchmarkData] = await Promise.all([
+        api<{ providers: Provider[]; health: ProviderHealth[] }>("/models/providers"),
+        api<{ models: Model[]; refreshedAt: string | null }>("/models/catalog"),
+        api<{ profiles: Profile[] }>("/models/benchmarks")
+      ]);
+      setSnapshot({
+        providers: providerData.providers,
+        health: providerData.health,
+        models: catalogData.models,
+        profiles: benchmarkData.profiles,
+        refreshedAt: catalogData.refreshedAt
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not connect to the local API.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function discover() {
+    setRefreshing(true);
+    setNotice("");
+    setError("");
+    try {
+      await api("/models/discover", { method: "POST", body: "{}" });
+      await load();
+      setNotice("Provider discovery completed. Check each provider's status below.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Discovery failed.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function benchmark(model: Model) {
+    const key = `${model.providerId}/${model.modelId}`;
+    setRunning(key);
+    setNotice("");
+    setError("");
+    try {
+      const result = await api<{ profiles: Profile[] }>("/models/benchmark", {
+        method: "POST",
+        body: JSON.stringify({ providerId: model.providerId, modelId: model.modelId })
+      });
+      await load();
+      setNotice(`Benchmark finished for ${key}. ${result.profiles.length} task profiles saved.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Benchmark failed.");
+    } finally {
+      setRunning(null);
+    }
+  }
+
+  const freeModels = snapshot.models.filter((model) => model.tier === "free");
+  const freeProviders = snapshot.providers.filter((provider) => provider.enabled && provider.tier === "free");
+  const bestScore = snapshot.profiles.length ? Math.max(...snapshot.profiles.map((profile) => profile.score)) : null;
+
   return (
-    <main style={{ maxWidth: 960, margin: "10vh auto", padding: 24, fontFamily: "system-ui, sans-serif" }}>
-      <p style={{ color: "#64748b", fontWeight: 600 }}>AGENT SKILL PLATFORM · FOUNDATION</p>
-      <h1>Approval-first AI workspace</h1>
-      <p>
-        The workspace foundation is being assembled. Agent execution, model routing,
-        browser tools and skill management will be introduced as separately tested modules.
-      </p>
-      <p role="status">System status: frontend shell initialized.</p>
+    <main className="shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">A</span><span>AGENT<span className="brand-light"> OS</span></span></div>
+        <div className="nav-label">WORKSPACE</div>
+        <a className="nav-item active" href="#overview"><span>◫</span> Overview</a>
+        <a className="nav-item" href="#providers"><span>⌘</span> Model providers</a>
+        <a className="nav-item" href="#catalog"><span>▦</span> Model catalog</a>
+        <a className="nav-item" href="#benchmarks"><span>⌁</span> Benchmarks</a>
+        <div className="sidebar-bottom"><span className="pulse" /> LOCAL CONTROL PLANE <small>Loopback-only · No cloud bill</small></div>
+      </aside>
+
+      <section className="main">
+        <header className="topbar"><div><span className="eyebrow">AUTONOMOUS AGENT OS / CONTROL CENTER</span><h1>Model intelligence</h1><p>Discover, evaluate and route models from explicitly configured providers.</p></div><button className="button secondary" onClick={() => void load()} disabled={loading || refreshing}>↻ Refresh view</button></header>
+
+        {error && <div className="alert error" role="alert"><strong>Connection or operation error</strong><span>{error}</span><small>Start the API locally and check its terminal output. The dashboard never substitutes sample data for live results.</small></div>}
+        {notice && <div className="alert success" role="status">{notice}</div>}
+
+        <section id="overview" className="metrics">
+          <article className="metric"><span>CONFIGURED PROVIDERS</span><strong>{snapshot.providers.length}</strong><small>{freeProviders.length} enabled free route(s)</small></article>
+          <article className="metric"><span>DISCOVERED MODELS</span><strong>{snapshot.models.length}</strong><small>{freeModels.length} currently classified free</small></article>
+          <article className="metric"><span>SAVED BENCHMARK PROFILES</span><strong>{snapshot.profiles.length}</strong><small>Versioned task-specific results</small></article>
+          <article className="metric"><span>BEST RECORDED SCORE</span><strong>{bestScore === null ? "—" : bestScore.toFixed(1)}</strong><small>{bestScore === null ? "No real benchmark recorded" : "Out of 100 · baseline-v1"}</small></article>
+        </section>
+
+        <section id="providers" className="panel">
+          <div className="section-head"><div><span className="eyebrow">01 / CONNECTIVITY</span><h2>Provider health</h2><p>Only providers configured on the API server appear here.</p></div><button className="button primary" onClick={() => void discover()} disabled={refreshing}>{refreshing ? "Discovering…" : "↻ Discover models"}</button></div>
+          {loading ? <div className="empty">Loading provider state…</div> : snapshot.providers.length === 0 ? <div className="empty"><strong>No provider configured</strong><span>Add a provider to the API environment. API keys must remain in server-side environment variables.</span><a href="#setup">View setup instructions ↓</a></div> : <div className="table-wrap"><table><thead><tr><th>PROVIDER</th><th>DEFAULT MODEL</th><th>TIER</th><th>STATUS</th><th>FAILURES</th></tr></thead><tbody>{snapshot.providers.map((provider) => {
+            const health = snapshot.health.find((item) => item.providerId === provider.id);
+            return <tr key={provider.id}><td className="strong">{provider.id}</td><td className="mono">{provider.model}</td><td><span className={`tag ${provider.tier}`}>{provider.tier}</span></td><td><span className={`status ${provider.enabled ? "online" : "off"}`}>{provider.enabled ? "Enabled" : "Disabled"}</span></td><td>{health?.consecutiveFailures ?? 0}</td></tr>;
+          })}</tbody></table></div>}
+        </section>
+
+        <section id="catalog" className="panel">
+          <div className="section-head"><div><span className="eyebrow">02 / MODEL REGISTRY</span><h2>Discovered models</h2><p>Catalog timestamp: {time(snapshot.refreshedAt)} · Cached for five minutes.</p></div><span className="subtle-count">{snapshot.models.length} models</span></div>
+          {snapshot.models.length === 0 ? <div className="empty">No discovered models yet. Configure a provider, then run discovery.</div> : <div className="model-grid">{snapshot.models.map((model) => {
+            const key = `${model.providerId}/${model.modelId}`;
+            const profiles = snapshot.profiles.filter((profile) => profile.providerId === model.providerId && profile.modelId === model.modelId);
+            return <article className="model-card" key={key}><div className="model-top"><span className="tag neutral">{model.providerId}</span><span className={`tag ${model.tier}`}>{model.tier}</span></div><h3>{model.modelId}</h3><div className="model-meta"><span>{model.contextLength ? `${model.contextLength.toLocaleString()} context` : "Context unknown"}</span><span>{profiles.length} profiles</span></div><div className="model-footer"><span className="confidence">{model.metadataConfidence} metadata</span><button className="button small" disabled={running !== null || model.tier === "paid"} onClick={() => void benchmark(model)}>{running === key ? "Running…" : "Run benchmark"}</button></div>{model.tier === "paid" && <small className="paid-note">Paid model · benchmark disabled by default</small>}</article>;
+          })}</div>}
+        </section>
+
+        <section id="benchmarks" className="panel">
+          <div className="section-head"><div><span className="eyebrow">03 / QUALITY SIGNAL</span><h2>Benchmark history</h2><p>Deterministic baseline checks; not a universal intelligence ranking.</p></div><span className="subtle-count">{snapshot.profiles.length} profiles</span></div>
+          {snapshot.profiles.length === 0 ? <div className="empty">No benchmark profiles saved. Run a benchmark against a discovered free model to create the first real result.</div> : <div className="table-wrap"><table><thead><tr><th>MODEL</th><th>TASK</th><th>SCORE</th><th>VERSION</th><th>EVALUATED</th></tr></thead><tbody>{[...snapshot.profiles].sort((a, b) => b.evaluatedAt.localeCompare(a.evaluatedAt)).map((profile, index) => <tr key={`${profile.providerId}/${profile.modelId}/${profile.taskType}/${profile.evaluatedAt}/${index}`}><td><span className="strong">{profile.modelId}</span><small className="table-sub">{profile.providerId}</small></td><td>{profile.taskType}</td><td><strong className="score">{profile.score.toFixed(1)}</strong></td><td className="mono">{profile.benchmarkVersion}</td><td>{new Date(profile.evaluatedAt).toLocaleString()}</td></tr>)}</tbody></table></div>}
+        </section>
+
+        <section id="setup" className="panel setup-panel">
+          <div className="eyebrow">04 / FIRST-TIME CONFIGURATION</div><h2>Connect a free model provider</h2>
+          <p className="setup-intro">Provider credentials are configured on the API host, never in this browser. Choose a provider that currently offers a free tier and confirm its quota and terms before use.</p>
+          <ol className="steps"><li><strong>Copy the environment template</strong><span>Start from the repository’s <code>.env.example</code>.</span></li><li><strong>Set your secret locally</strong><span>For example, define <code>OPENROUTER_API_KEY</code> in your untracked local <code>.env</code>. Never commit it or paste it into this dashboard.</span></li><li><strong>Configure both model lists</strong><span>Use the same provider ID, URL and secret variable in <code>MODEL_PROVIDERS_JSON</code> and <code>MODEL_DISCOVERY_PROVIDERS_JSON</code>. See the documented example.</span></li><li><strong>Restart the API, then discover</strong><span>Run discovery and benchmark a discovered model. Provider-reported pricing can reclassify a model as paid.</span></li></ol>
+          <a className="doc-link" href="https://github.com/daoudbkabir/agent_skill/blob/feat/model-dashboard/docs/MODEL_PROVIDER_SETUP.md" target="_blank" rel="noreferrer">Open provider setup guide ↗</a>
+        </section>
+        <footer>AGENT OS · PRIVATE LOCAL CONTROL PLANE <span>Paid routing disabled by default · No credentials stored in browser</span></footer>
+      </section>
     </main>
   );
 }
