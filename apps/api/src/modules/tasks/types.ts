@@ -67,7 +67,8 @@ export interface TaskEvent {
   id: string;
   type: string;
   at: string;
-  agentId?: string;
+  // Zod's optional() accepts an explicitly undefined value under strict optional typing.
+  agentId?: string | undefined;
   message: string;
 }
 
