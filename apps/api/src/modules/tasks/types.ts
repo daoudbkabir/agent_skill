@@ -8,7 +8,7 @@ export const AgentSpecSchema = z.object({
 export const CreateTaskSchema = z.object({
   prompt: z.string().trim().min(1).max(20_000),
   agents: z.array(AgentSpecSchema).min(1).max(16),
-  maxParallelAgents: z.number().int().min(1).max(8).default(3),
+  maxParallelAgents: z.number().int().min(1).max(8).default(1),
   initialContext: z.record(z.string(), z.string().max(20_000)).default({})
 }).strict().superRefine((value, context) => {
   const ids = value.agents.map((agent) => agent.id);

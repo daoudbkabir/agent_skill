@@ -3,10 +3,15 @@ import { join } from "node:path";
 import { config } from "./config.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerTaskRoutes } from "./routes/tasks.js";
+import { registerPlanningRoutes } from "./routes/planning.js";
+import { registerModelCatalogRoutes } from "./routes/model-catalog.js";
 import { JsonlTaskRepository } from "./modules/tasks/durable-repository.js";
 import { TaskOrchestrator } from "./modules/tasks/orchestrator.js";
+import { TaskPlanner } from "./modules/tasks/planner.js";
 import { ModelGateway } from "./modules/models/gateway.js";
 import { loadModelGatewayConfig } from "./modules/models/config.js";
+import { ModelDiscovery } from "./modules/models/discovery.js";
+import { loadModelDiscoveryConfig } from "./modules/models/discovery-config.js";
 import type { AgentHandler } from "./modules/tasks/types.js";
 
 export interface ServerOptions {
@@ -24,6 +29,8 @@ export async function buildServer(options: ServerOptions = {}) {
   const dataDir = options.dataDir ?? config.DATA_DIR;
   const repository = await JsonlTaskRepository.open(join(dataDir, "tasks.jsonl"));
   const modelGateway = new ModelGateway(loadModelGatewayConfig());
+  const modelDiscovery = new ModelDiscovery(loadModelDiscoveryConfig());
+  const planner = new TaskPlanner(modelGateway);
   const agentHandler: AgentHandler = options.agentHandler ?? (async (input) => {
     const result = await modelGateway.chat({
       messages: [
@@ -50,10 +57,15 @@ export async function buildServer(options: ServerOptions = {}) {
 
   await registerHealthRoutes(app);
   await registerTaskRoutes(app, orchestrator);
+  await registerPlanningRoutes(app, planner, orchestrator);
+  await registerModelCatalogRoutes(app, modelDiscovery, modelGateway);
   return app;
 }
 
 async function main(): Promise<void> {
+  if (!["127.0.0.1", "localhost", "::1"].includes(config.HOST)) {
+    throw new Error("Unauthenticated task and model routes must remain bound to loopback. Remote access requires authentication first.");
+  }
   const app = await buildServer();
   try {
     await app.listen({ host: config.HOST, port: config.PORT });
