@@ -25,7 +25,12 @@ export async function registerModelRoutingRoutes(app: FastifyInstance, router: D
     try {
       const { refreshCatalog, ...chatInput } = parsed.data;
       if (refreshCatalog) await router.listModels(true);
-      return await router.chat(chatInput);
+      return await router.chat({
+        taskType: chatInput.taskType,
+        messages: chatInput.messages,
+        ...(chatInput.maxTokens === undefined ? {} : { maxTokens: chatInput.maxTokens }),
+        ...(chatInput.temperature === undefined ? {} : { temperature: chatInput.temperature })
+      });
     } catch (error) {
       request.log.warn({ err: error }, "Discovered model routing failed");
       return reply.code(503).send({
