@@ -48,6 +48,7 @@ export class ModelGateway {
     }
 
     let lastError = "All eligible model providers failed.";
+    const attemptedProviders: string[] = [];
     for (const provider of providers) {
       const state = this.health.get(provider.id);
       if (state?.circuitOpenUntil && state.circuitOpenUntil > Date.now()) continue;
@@ -56,12 +57,17 @@ export class ModelGateway {
         state.consecutiveFailures = 0;
       }
 
+      if (!attemptedProviders.includes(provider.id)) attemptedProviders.push(provider.id);
       const attempts = this.config.maxRetriesPerProvider + 1;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
           const result = await this.callProvider(provider, parsed);
           this.markSuccess(provider.id);
-          return result;
+          return {
+            ...result,
+            attemptedProviders: [...attemptedProviders],
+            fallbackCount: Math.max(0, attemptedProviders.length - 1)
+          };
         } catch (error) {
           lastError = error instanceof Error ? error.message : "Unknown provider error.";
           this.markFailure(provider.id, lastError);
