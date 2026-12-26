@@ -69,6 +69,8 @@ export async function buildServer(options: ServerOptions = {}) {
       metadata: {
         providerId: result.providerId,
         model: result.model,
+        ...(result.attemptedProviders === undefined ? {} : { attemptedProviders: result.attemptedProviders }),
+        ...(result.fallbackCount === undefined ? {} : { fallbackCount: result.fallbackCount }),
         ...(result.usage?.promptTokens === undefined ? {} : { promptTokens: result.usage.promptTokens }),
         ...(result.usage?.completionTokens === undefined ? {} : { completionTokens: result.usage.completionTokens }),
         ...(result.usage?.totalTokens === undefined ? {} : { totalTokens: result.usage.totalTokens })
