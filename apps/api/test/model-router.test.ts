@@ -121,3 +121,83 @@ test("router prefers the latest persisted benchmark profile for the requested ta
   assert.equal(result.selection.basis, "benchmark");
   assert.equal(result.selection.benchmarkScore, 98);
 });
+
+
+test("router falls back to another free provider and opens a failing provider circuit", async () => {
+  const discovery = ModelDiscoveryConfigSchema.parse({
+    providers: [
+      { id: "provider-a", baseUrl: "https://a.example/v1", tier: "free", enabled: true, priority: 1 },
+      { id: "provider-b", baseUrl: "https://b.example/v1", tier: "free", enabled: true, priority: 2 }
+    ],
+    timeoutMs: 2_000
+  });
+  const gateway = ModelGatewayConfigSchema.parse({
+    ...gatewayConfig,
+    circuitFailureThreshold: 1,
+    circuitCooldownMs: 60_000
+  });
+  const chatCalls = new Map<string, number>();
+  const request: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/models")) {
+      const provider = url.includes("a.example") ? "provider-a" : "provider-b";
+      return new Response(JSON.stringify({
+        data: [{ id: provider + "-model", pricing: { prompt: "0", completion: "0" }, capabilities: ["general"] }]
+      }), { status: 200 });
+    }
+    const provider = url.includes("a.example") ? "provider-a" : "provider-b";
+    chatCalls.set(provider, (chatCalls.get(provider) ?? 0) + 1);
+    if (provider === "provider-a") return new Response("temporarily unavailable", { status: 503 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "served by backup" } }] }), { status: 200 });
+  };
+  const router = new DiscoveredModelRouter(discovery, gateway, {}, request, 60_000);
+
+  const first = await router.chat({
+    taskType: "general",
+    messages: [{ role: "user", content: "Run the task." }]
+  });
+  assert.equal(first.content, "served by backup");
+  assert.deepEqual(first.selection.attemptedProviders, ["provider-a", "provider-b"]);
+  assert.equal(first.selection.fallbackCount, 1);
+  assert.equal(router.listProviderHealth().find((item) => item.providerId === "provider-a")?.consecutiveFailures, 1);
+
+  const second = await router.chat({
+    taskType: "general",
+    messages: [{ role: "user", content: "Run another task." }]
+  });
+  assert.equal(second.providerId, "provider-b");
+  assert.deepEqual(second.selection.attemptedProviders, ["provider-b"]);
+  assert.equal(second.selection.fallbackCount, 1);
+  assert.equal(chatCalls.get("provider-a"), 1, "open circuit prevents repeated calls during cooldown");
+  assert.equal(chatCalls.get("provider-b"), 2);
+});
+
+test("router does not retry a rate-limited provider before falling back", async () => {
+  const discovery = ModelDiscoveryConfigSchema.parse({
+    providers: [
+      { id: "limited", baseUrl: "https://limited.example/v1", tier: "free", enabled: true, priority: 1 },
+      { id: "backup", baseUrl: "https://backup.example/v1", tier: "free", enabled: true, priority: 2 }
+    ]
+  });
+  const gateway = ModelGatewayConfigSchema.parse({ ...gatewayConfig, maxRetriesPerProvider: 2 });
+  const calls = new Map<string, number>();
+  const request: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/models")) {
+      const provider = url.includes("limited.example") ? "limited" : "backup";
+      return new Response(JSON.stringify({ data: [{ id: provider + "-model", pricing: { prompt: "0", completion: "0" } }] }));
+    }
+    const provider = url.includes("limited.example") ? "limited" : "backup";
+    calls.set(provider, (calls.get(provider) ?? 0) + 1);
+    if (provider === "limited") return new Response("rate limited", { status: 429 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "backup response" } }] }));
+  };
+  const router = new DiscoveredModelRouter(discovery, gateway, {}, request);
+  const result = await router.chat({
+    taskType: "general",
+    messages: [{ role: "user", content: "Continue with fallback." }]
+  });
+  assert.equal(result.providerId, "backup");
+  assert.equal(calls.get("limited"), 1, "HTTP 429 should not be retried on the same provider");
+  assert.equal(calls.get("backup"), 1);
+});
