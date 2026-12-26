@@ -8,10 +8,12 @@ import { buildServer } from "../src/server.js";
 const directory = await mkdtemp(join(tmpdir(), "agent-os-api-"));
 let failNextAgent: string | null = null;
 const agentAttempts = new Map<string, number>();
+const agentIdempotencyKeys = new Map<string, string[]>();
 const app = await buildServer({
   dataDir: directory,
-  agentHandler: async ({ agent }) => {
+  agentHandler: async ({ agent, idempotencyKey }) => {
     agentAttempts.set(agent.id, (agentAttempts.get(agent.id) ?? 0) + 1);
+    agentIdempotencyKeys.set(agent.id, [...(agentIdempotencyKeys.get(agent.id) ?? []), idempotencyKey]);
     if (failNextAgent === agent.id) {
       failNextAgent = null;
       throw new Error("temporary provider failure");
@@ -77,6 +79,7 @@ test("task API validates malformed input and identifiers", async () => {
 
 test("failed task retry reruns only failed agents and preserves completed outputs", async () => {
   agentAttempts.clear();
+  agentIdempotencyKeys.clear();
   failNextAgent = "researcher";
   const create = await app.inject({
     method: "POST",
@@ -123,6 +126,9 @@ test("failed task retry reruns only failed agents and preserves completed output
   assert.equal(retriedTask.agents[1].output, preservedWriterOutput);
   assert.equal(agentAttempts.get("researcher"), 2);
   assert.equal(agentAttempts.get("writer"), 1);
+  const researcherKeys = agentIdempotencyKeys.get("researcher") ?? [];
+  assert.equal(researcherKeys.length, 2);
+  assert.notEqual(researcherKeys[0], researcherKeys[1], "an explicit retry must receive a fresh idempotency key");
   assert.ok(retriedTask.events.some((event: { type: string }) => event.type === "task.retry_queued"));
   assert.ok(retriedTask.events.some((event: { type: string }) => event.type === "agent.retry_queued"));
 });
