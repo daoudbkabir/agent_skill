@@ -147,9 +147,10 @@ export class TaskOrchestrator {
           agents: current.agents.map((item) => item.id === agent.id
             ? { ...item, status: "running", startedAt: now(), attemptId }
             : item),
-          events: [...current.events, { id: randomUUID(), type: "agent.started", at: now(), agentId: agent.id, message: `Agent ${agent.id} started.` }]
+          events: [...current.events, { id: randomUUID(), type: "agent.started", at: now(), agentId: agent.id, message: `Agent ${agent.id} started.`, metadata: { attemptId } }]
         }));
 
+        const startedAt = Date.now();
         try {
           const current = await this.get(taskId);
           const result = await this.agentHandler({
@@ -167,7 +168,7 @@ export class TaskOrchestrator {
               ? { ...item, status: "completed", output: result.output, finishedAt: now() }
               : item),
             sharedContext: { ...record.sharedContext, ...(result.contextUpdates ?? {}) },
-            events: [...record.events, { id: randomUUID(), type: "agent.completed", at: now(), agentId: agent.id, message: `Agent ${agent.id} completed.` }]
+            events: [...record.events, { id: randomUUID(), type: "agent.completed", at: now(), agentId: agent.id, message: `Agent ${agent.id} completed.`, metadata: { attemptId, latencyMs: Date.now() - startedAt, ...(result.metadata ?? {}) } }]
           }));
         } catch (error) {
           const cancelled = controller.signal.aborted;
@@ -181,7 +182,8 @@ export class TaskOrchestrator {
               type: cancelled ? "agent.cancelled" : "agent.failed",
               at: now(),
               agentId: agent.id,
-              message: cancelled ? `Agent ${agent.id} cancelled.` : `Agent ${agent.id} failed: ${safeError(error)}`
+              message: cancelled ? `Agent ${agent.id} cancelled.` : `Agent ${agent.id} failed: ${safeError(error)}`,
+              metadata: { attemptId, latencyMs: Date.now() - startedAt }
             }]
           }));
           if (cancelled) return;
