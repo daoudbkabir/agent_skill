@@ -25,3 +25,7 @@ The dashboard refreshes task state every 2.5 seconds only while at least one tas
 `POST /tasks/:taskId/retry` is an explicit retry operation for tasks in the `failed` state. It returns HTTP 202 after re-queuing only agents whose state is `failed`; completed agents and their outputs remain unchanged. Failed-agent errors and execution timestamps are cleared, and durable `task.retry_queued` / `agent.retry_queued` events are appended before execution begins. The route then starts the normal task executor. Queued, running, completed, and cancelled tasks are not retryable through this endpoint.
 
 Retry is not an automatic provider failover and does not bypass provider quotas. The operator must explicitly initiate it from the dashboard or API.
+
+## Agent attempt identity
+
+Every agent handler invocation receives an `idempotencyKey`. The key is persisted before execution and reused when an interrupted running agent is recovered after a process restart. Explicit failed-task retries receive a new key. Tool adapters should pass the key to downstream APIs that support idempotency; the runtime cannot guarantee exactly-once side effects for downstream systems that do not.
