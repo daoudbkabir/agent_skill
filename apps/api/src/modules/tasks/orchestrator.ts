@@ -54,7 +54,10 @@ export class TaskOrchestrator {
   execute(taskId: string): Promise<TaskRecord> {
     const existing = this.executions.get(taskId);
     if (existing) return existing;
-    const execution = this.executeOnce(taskId).finally(() => {
+    // Register cancellation synchronously, before executeOnce reaches its first await.
+    const controller = new AbortController();
+    this.controllers.set(taskId, controller);
+    const execution = this.executeOnce(taskId, controller).finally(() => {
       this.executions.delete(taskId);
       this.controllers.delete(taskId);
     });
@@ -103,37 +106,61 @@ export class TaskOrchestrator {
     const controller = this.controllers.get(taskId);
     if (controller) {
       controller.abort(new Error("Task cancelled by user."));
+      // Wait for all active workers to observe the abort and persist their final states.
+      // Returning immediately would expose a stale 'running' task to the caller.
+      const execution = this.executions.get(taskId);
+      if (execution) await execution;
       return this.get(taskId);
     }
-    return this.repository.update(taskId, (current) => ({
-      ...current,
-      status: "cancelled",
-      agents: current.agents.map((agent) => agent.status === "pending"
-        ? { ...agent, status: "cancelled", finishedAt: now() }
-        : agent),
-      events: [...current.events, { id: randomUUID(), type: "task.cancelled", at: now(), message: "Task cancelled before execution." }]
-    }));
+    return this.repository.update(taskId, (current) => {
+      if (current.status !== "queued") {
+        throw new TaskConflictError(`Cannot cancel a task in state '${current.status}' without an active execution controller.`);
+      }
+      return {
+        ...current,
+        status: "cancelled",
+        agents: current.agents.map((agent) => agent.status === "pending"
+          ? { ...agent, status: "cancelled", finishedAt: now() }
+          : agent),
+        events: [...current.events, { id: randomUUID(), type: "task.cancelled", at: now(), message: "Task cancelled before execution." }]
+      };
+    });
   }
 
-  private async executeOnce(taskId: string): Promise<TaskRecord> {
+  private async executeOnce(taskId: string, controller: AbortController): Promise<TaskRecord> {
     const initial = await this.get(taskId);
     if (initial.status !== "queued") {
       throw new TaskConflictError(`Task must be queued before execution; current state is '${initial.status}'.`);
     }
 
-    const controller = new AbortController();
-    this.controllers.set(taskId, controller);
-    await this.repository.update(taskId, (current) => ({
-      ...current,
-      status: "running",
-      events: [...current.events, { id: randomUUID(), type: "task.started", at: now(), message: "Task execution started." }]
-    }));
+    const started = await this.repository.update(taskId, (current) => {
+      if (current.status !== "queued") {
+        throw new TaskConflictError(`Task must remain queued before execution; current state is '${current.status}'.`);
+      }
+      if (controller.signal.aborted) {
+        return {
+          ...current,
+          status: "cancelled",
+          agents: current.agents.map((agent) => agent.status === "pending"
+            ? { ...agent, status: "cancelled", finishedAt: now() }
+            : agent),
+          events: [...current.events, { id: randomUUID(), type: "task.cancelled", at: now(), message: "Task cancelled before execution started." }]
+        };
+      }
+      return {
+        ...current,
+        status: "running",
+        events: [...current.events, { id: randomUUID(), type: "task.started", at: now(), message: "Task execution started." }]
+      };
+    });
+    if (started.status === "cancelled") return started;
 
     let nextIndex = 0;
     const worker = async (): Promise<void> => {
       while (!controller.signal.aborted) {
         const index = nextIndex++;
         const task = await this.get(taskId);
+        if (controller.signal.aborted) return;
         const agent = task.agents[index];
         if (!agent) return;
         // A recovered task can contain completed agents. Preserve their outputs and
@@ -142,13 +169,19 @@ export class TaskOrchestrator {
         // Reuse the key after a crash so downstream tools can deduplicate the
         // same logical attempt. A deliberate retry clears it and gets a new key.
         const attemptId = agent.attemptId ?? randomUUID();
-        await this.repository.update(taskId, (current) => ({
-          ...current,
-          agents: current.agents.map((item) => item.id === agent.id
-            ? { ...item, status: "running", startedAt: now(), attemptId }
-            : item),
-          events: [...current.events, { id: randomUUID(), type: "agent.started", at: now(), agentId: agent.id, message: `Agent ${agent.id} started.`, metadata: { attemptId } }]
-        }));
+        const claimed = await this.repository.update(taskId, (current) => {
+          if (controller.signal.aborted) return current;
+          const target = current.agents.find((item) => item.id === agent.id);
+          if (!target || target.status !== "pending") return current;
+          return {
+            ...current,
+            agents: current.agents.map((item) => item.id === agent.id
+              ? { ...item, status: "running", startedAt: now(), attemptId }
+              : item),
+            events: [...current.events, { id: randomUUID(), type: "agent.started", at: now(), agentId: agent.id, message: `Agent ${agent.id} started.`, metadata: { attemptId } }]
+          };
+        });
+        if (claimed.agents.find((item) => item.id === agent.id)?.status !== "running") return;
 
         const startedAt = Date.now();
         try {
