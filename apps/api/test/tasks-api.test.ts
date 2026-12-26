@@ -79,6 +79,8 @@ test("task API creates, runs, lists, and retrieves durable tasks", async () => {
   assert.equal(audit.json().taskId, created.id);
   assert.equal(audit.json().events.length, finalTask.events.length);
   assert.ok(!audit.body.includes("Build a small research report."), "audit endpoint must not return task prompts");
+  assert.ok(!audit.body.includes("Collect facts."), "audit endpoint must not return agent instructions");
+  assert.ok(!audit.body.includes("completed by researcher"), "audit endpoint must not return agent outputs");
 
   const invalidAudit = await app.inject({ method: "GET", url: "/tasks/not-a-uuid/audit" });
   assert.equal(invalidAudit.statusCode, 400);
