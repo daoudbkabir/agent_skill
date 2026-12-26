@@ -80,17 +80,9 @@ export interface AgentState {
   attemptId?: string | undefined;
 }
 
-export interface TaskEventMetadata {
-  attemptId?: string;
-  providerId?: string;
-  model?: string;
-  latencyMs?: number;
-  promptTokens?: number;
-  completionTokens?: number;
-  totalTokens?: number;
-  attemptedProviders?: string[];
-  fallbackCount?: number;
-}
+// Derive from the runtime schema so exactOptionalPropertyTypes remains aligned
+// with Zod's optional fields (which may be explicitly undefined).
+export type TaskEventMetadata = z.infer<typeof TaskEventMetadataSchema>;
 
 export interface TaskEvent {
   id: string;
