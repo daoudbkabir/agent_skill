@@ -3,6 +3,7 @@ import "./styles.css";
 
 type Provider = { id: string; model: string; tier: "free" | "paid"; enabled: boolean; priority: number };
 type ProviderHealth = { providerId: string; consecutiveFailures: number; circuitOpenUntil: number | null; lastError: string | null };
+type RoutingHealth = { providerId: string; consecutiveFailures: number; circuitOpenUntil: string | null; lastError: string | null };
 type Model = { providerId: string; modelId: string; tier: "free" | "paid"; providerPriority: number; contextLength?: number; capabilities: string[]; metadataConfidence: string };
 type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
 type DiscoveryResult = { providerId: string; status: "ok" | "error" | "disabled"; models: Model[]; discoveredAt: string; error?: string };
@@ -39,6 +40,7 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [discoveryResults, setDiscoveryResults] = useState<DiscoveryResult[]>([]);
+  const [routingHealth, setRoutingHealth] = useState<RoutingHealth[]>([]);
   const [taskRecords, setTaskRecords] = useState<TaskRecord[]>([]);
   const [taskPrompt, setTaskPrompt] = useState("");
   const [taskBusy, setTaskBusy] = useState(false);
@@ -47,11 +49,12 @@ export function App() {
   const load = useCallback(async () => {
     setError("");
     try {
-      const [providerData, catalogData, benchmarkData, taskData] = await Promise.all([
+      const [providerData, catalogData, benchmarkData, taskData, routingData] = await Promise.all([
         api<{ providers: Provider[]; health: ProviderHealth[] }>("/models/providers"),
         api<{ models: Model[]; refreshedAt: string | null }>("/models/catalog"),
         api<{ profiles: Profile[] }>("/models/benchmarks"),
-        api<{ tasks: TaskRecord[] }>("/tasks?limit=20")
+        api<{ tasks: TaskRecord[] }>("/tasks?limit=20"),
+        api<{ providers: RoutingHealth[] }>("/models/routing/health")
       ]);
       setSnapshot({
         providers: providerData.providers,
@@ -61,6 +64,7 @@ export function App() {
         refreshedAt: catalogData.refreshedAt
       });
       setTaskRecords(taskData.tasks);
+      setRoutingHealth(routingData.providers);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not connect to the local API.");
     } finally {
@@ -213,6 +217,14 @@ export function App() {
           {loading ? <div className="empty">Loading provider state…</div> : snapshot.providers.length === 0 ? <div className="empty"><strong>No provider configured</strong><span>Add a provider to the API environment. API keys must remain in server-side environment variables.</span><a href="#setup">View setup instructions ↓</a></div> : <div className="table-wrap"><table><thead><tr><th>PROVIDER</th><th>DEFAULT MODEL</th><th>TIER</th><th>STATUS</th><th>FAILURES</th></tr></thead><tbody>{snapshot.providers.map((provider) => {
             const health = snapshot.health.find((item) => item.providerId === provider.id);
             return <tr key={provider.id}><td className="strong">{provider.id}</td><td className="mono">{provider.model}</td><td><span className={`tag ${provider.tier}`}>{provider.tier}</span></td><td><span className={`status ${provider.enabled ? "online" : "off"}`}>{provider.enabled ? "Enabled" : "Disabled"}</span></td><td>{health?.consecutiveFailures ?? 0}</td></tr>;
+          })}</tbody></table></div>}
+        </section>
+
+        <section className="panel">
+          <div className="section-head"><div><span className="eyebrow">01 / RESILIENCE</span><h2>Model routing health</h2><p>Provider circuit breakers and recent sanitized failures. State resets when the API process restarts.</p></div><span className="subtle-count">{routingHealth.filter((item) => item.circuitOpenUntil !== null && new Date(item.circuitOpenUntil).getTime() > Date.now()).length} circuit(s) open</span></div>
+          {routingHealth.length === 0 ? <div className="empty">No discovery providers configured.</div> : <div className="table-wrap"><table><thead><tr><th>PROVIDER</th><th>FAILURES</th><th>CIRCUIT</th><th>LAST ERROR</th></tr></thead><tbody>{routingHealth.map((item) => {
+            const open = item.circuitOpenUntil !== null && new Date(item.circuitOpenUntil).getTime() > Date.now();
+            return <tr key={item.providerId}><td className="strong">{item.providerId}</td><td>{item.consecutiveFailures}</td><td><span className={"status " + (open ? "off" : "online")}>{open ? "Open until " + time(item.circuitOpenUntil) : "Closed"}</span></td><td className="discovery-detail">{item.lastError ?? "No recent failure"}</td></tr>;
           })}</tbody></table></div>}
         </section>
 
