@@ -36,7 +36,9 @@ export const TaskEventMetadataSchema = z.object({
   latencyMs: z.number().finite().nonnegative().optional(),
   promptTokens: z.number().int().nonnegative().optional(),
   completionTokens: z.number().int().nonnegative().optional(),
-  totalTokens: z.number().int().nonnegative().optional()
+  totalTokens: z.number().int().nonnegative().optional(),
+  attemptedProviders: z.array(z.string().max(128)).max(20).optional(),
+  fallbackCount: z.number().int().nonnegative().max(20).optional()
 }).strict();
 
 export const TaskEventSchema = z.object({
@@ -86,6 +88,8 @@ export interface TaskEventMetadata {
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
+  attemptedProviders?: string[];
+  fallbackCount?: number;
 }
 
 export interface TaskEvent {
