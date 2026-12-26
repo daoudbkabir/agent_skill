@@ -83,7 +83,7 @@ export class TaskOrchestrator {
         ...current,
         status: "queued",
         agents: current.agents.map((agent) => agent.status === "failed"
-          ? { ...agent, status: "pending", error: null, startedAt: null, finishedAt: null }
+          ? { ...agent, status: "pending", error: null, startedAt: null, finishedAt: null, attemptId: undefined }
           : agent),
         events: [...current.events, {
           id: randomUUID(),
@@ -139,10 +139,13 @@ export class TaskOrchestrator {
         // A recovered task can contain completed agents. Preserve their outputs and
         // continue with the first pending agent instead of running them twice.
         if (agent.status !== "pending") continue;
+        // Reuse the key after a crash so downstream tools can deduplicate the
+        // same logical attempt. A deliberate retry clears it and gets a new key.
+        const attemptId = agent.attemptId ?? randomUUID();
         await this.repository.update(taskId, (current) => ({
           ...current,
           agents: current.agents.map((item) => item.id === agent.id
-            ? { ...item, status: "running", startedAt: now() }
+            ? { ...item, status: "running", startedAt: now(), attemptId }
             : item),
           events: [...current.events, { id: randomUUID(), type: "agent.started", at: now(), agentId: agent.id, message: `Agent ${agent.id} started.` }]
         }));
@@ -154,7 +157,8 @@ export class TaskOrchestrator {
             prompt: current.prompt,
             agent: { id: agent.id, instruction: agent.instruction } satisfies AgentSpec,
             sharedContext: { ...current.sharedContext },
-            signal: controller.signal
+            signal: controller.signal,
+            idempotencyKey: attemptId
           });
           if (controller.signal.aborted) throw controller.signal.reason ?? new Error("Execution aborted.");
           await this.repository.update(taskId, (record) => ({
