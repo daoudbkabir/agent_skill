@@ -62,6 +62,39 @@ export class TaskOrchestrator {
     return execution;
   }
 
+  async retry(taskId: string): Promise<TaskRecord> {
+    return this.repository.update(taskId, (current) => {
+      if (current.status !== "failed") {
+        throw new TaskConflictError(`Only failed tasks can be retried; current state is '${current.status}'.`);
+      }
+      const failedAgents = current.agents.filter((agent) => agent.status === "failed");
+      if (failedAgents.length === 0) {
+        throw new TaskConflictError("Failed task has no failed agents to retry.");
+      }
+      const timestamp = now();
+      const retryEvents = failedAgents.map((agent) => ({
+        id: randomUUID(),
+        type: "agent.retry_queued",
+        at: timestamp,
+        agentId: agent.id,
+        message: `Agent ${agent.id} queued for retry; completed agent outputs are preserved.`
+      }));
+      return {
+        ...current,
+        status: "queued",
+        agents: current.agents.map((agent) => agent.status === "failed"
+          ? { ...agent, status: "pending", error: null, startedAt: null, finishedAt: null }
+          : agent),
+        events: [...current.events, {
+          id: randomUUID(),
+          type: "task.retry_queued",
+          at: timestamp,
+          message: `Retry queued for ${failedAgents.length} failed agent(s).`
+        }, ...retryEvents]
+      };
+    });
+  }
+
   async cancel(taskId: string): Promise<TaskRecord> {
     const task = await this.get(taskId);
     if (task.status === "completed" || task.status === "failed" || task.status === "cancelled") {
