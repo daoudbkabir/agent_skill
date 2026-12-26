@@ -31,3 +31,16 @@ Configure discovery providers with `MODEL_DISCOVERY_PROVIDERS_JSON`. Each provid
 - Runtime concurrency is forced to one by prompt-created tasks for the initial 4GB-RAM target.
 
 Planning output is model-generated and must be reviewed. A valid schema proves structure, not factual correctness or task suitability.
+
+
+## Provider failure handling and fallback
+
+Discovered-model routing tries eligible models in benchmark/metadata order and falls through to the next eligible candidate after a provider failure. The paid-provider policy is applied before attempts; paid candidates remain excluded unless `MODEL_GATEWAY_ALLOW_PAID=true`.
+
+- HTTP 429 is treated as a quota/rate-limit signal: the same provider is not retried immediately; routing moves to the next eligible provider.
+- Timeouts, network failures, HTTP 408/409 and HTTP 5xx responses may use the configured bounded per-provider retry count before fallback.
+- Provider failures increment an in-memory circuit counter. At the configured threshold, the provider is skipped until the cooldown expires; a successful request resets its health state.
+- `GET /models/routing/health` reports consecutive failures, circuit cooldown and the latest sanitized error for each configured discovery provider.
+- Successful routing responses include attempted provider IDs and a fallback count. Failed requests return an unavailable response; provider credentials are never returned.
+- Circuit state is process-local and resets on API restart. It is a resilience aid, not a durable quota ledger or a guarantee that a provider's free quota is available.
+- Fallback does not bypass provider terms, authentication, quotas or paid access restrictions. No credentials are created or rotated automatically.
