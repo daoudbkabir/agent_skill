@@ -31,6 +31,18 @@ export async function registerTaskRoutes(app: FastifyInstance, orchestrator: Tas
     }
   });
 
+  app.get("/tasks/:taskId/audit", async (request, reply) => {
+    const params = TaskIdParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "INVALID_TASK_ID" });
+    try {
+      const task = await orchestrator.get(params.data.taskId);
+      return { taskId: task.id, events: task.events };
+    } catch (error) {
+      if (error instanceof TaskNotFoundError) return reply.code(404).send({ error: "TASK_NOT_FOUND" });
+      throw error;
+    }
+  });
+
   app.post("/tasks/:taskId/run", async (request, reply) => {
     const params = TaskIdParamsSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "INVALID_TASK_ID" });
