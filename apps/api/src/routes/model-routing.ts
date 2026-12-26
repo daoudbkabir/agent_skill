@@ -17,6 +17,10 @@ export async function registerModelRoutingRoutes(app: FastifyInstance, router: D
     return router.listModels(forceRefresh);
   });
 
+  app.get("/models/routing/health", async () => ({
+    providers: router.listProviderHealth()
+  }));
+
   app.post("/models/chat", async (request, reply) => {
     const parsed = RoutedChatRequestSchema.safeParse(request.body);
     if (!parsed.success) {
