@@ -8,7 +8,7 @@ type Model = { providerId: string; modelId: string; tier: "free" | "paid"; provi
 type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
 type DiscoveryResult = { providerId: string; status: "ok" | "error" | "disabled"; models: Model[]; discoveredAt: string; error?: string };
 type TaskAgent = { id: string; status: string; output: string | null; error: string | null; startedAt: string | null; finishedAt: string | null };
-type TaskEventMetadata = { attemptId?: string; providerId?: string; model?: string; latencyMs?: number; promptTokens?: number; completionTokens?: number; totalTokens?: number };
+type TaskEventMetadata = { attemptId?: string; providerId?: string; model?: string; latencyMs?: number; promptTokens?: number; completionTokens?: number; totalTokens?: number; attemptedProviders?: string[]; fallbackCount?: number };
 type TaskEvent = { id: string; type: string; at: string; agentId?: string; message: string; metadata?: TaskEventMetadata };
 type TaskRecord = { id: string; prompt: string; status: string; version: number; createdAt: string; updatedAt: string; agents: TaskAgent[]; events: TaskEvent[] };
 type TaskPlan = { title: string; summary: string; acceptanceCriteria: string[] };
@@ -265,6 +265,8 @@ export function App() {
               event.metadata.attemptId && `Attempt ${event.metadata.attemptId}`,
               event.metadata.providerId && `Provider ${event.metadata.providerId}`,
               event.metadata.model && `Model ${event.metadata.model}`,
+              event.metadata.attemptedProviders && `Tried ${event.metadata.attemptedProviders.join(" → ")}`,
+              event.metadata.fallbackCount !== undefined && `${event.metadata.fallbackCount} fallback(s)`,
               event.metadata.latencyMs !== undefined && `${event.metadata.latencyMs} ms`,
               event.metadata.totalTokens !== undefined && `${event.metadata.totalTokens} tokens`
             ].filter(Boolean).join(" · ")}</small>}</li>)}</ol></details>}
