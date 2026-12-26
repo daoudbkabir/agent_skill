@@ -49,7 +49,7 @@ test("recovers running tasks and preserves already completed agent outputs", asy
       status: "running",
       agents: task.agents.map((agent, index) => index === 0
         ? { ...agent, status: "completed", output: "preserve me", finishedAt: new Date().toISOString() }
-        : { ...agent, status: "running", startedAt: new Date().toISOString() })
+        : { ...agent, status: "running", startedAt: new Date().toISOString(), attemptId: "11111111-1111-4111-8111-111111111111" })
     }));
 
     const recoveredRepository = await JsonlTaskRepository.open(file);
@@ -58,17 +58,21 @@ test("recovers running tasks and preserves already completed agent outputs", asy
     assert.equal(recovered?.agents[0]?.output, "preserve me");
     assert.equal(recovered?.agents[0]?.status, "completed");
     assert.equal(recovered?.agents[1]?.status, "pending");
+    assert.equal(recovered?.agents[1]?.attemptId, "11111111-1111-4111-8111-111111111111");
     assert.equal(recovered?.events.some((event) => event.type === "task.recovered"), true);
 
     let calls = 0;
-    const resumed = await new TaskOrchestrator(recoveredRepository, async ({ agent }) => {
+    let resumedIdempotencyKey = "";
+    const resumed = await new TaskOrchestrator(recoveredRepository, async ({ agent, idempotencyKey }) => {
       calls += 1;
+      resumedIdempotencyKey = idempotencyKey;
       return { output: `${agent.id} resumed` };
     }).execute(created.id);
     assert.equal(calls, 1);
     assert.equal(resumed.status, "completed");
     assert.equal(resumed.agents[0]?.output, "preserve me");
     assert.equal(resumed.agents[1]?.output, "builder resumed");
+    assert.equal(resumedIdempotencyKey, "11111111-1111-4111-8111-111111111111");
   });
 });
 
