@@ -29,12 +29,23 @@ export const AgentStateSchema = z.object({
   attemptId: z.string().uuid().optional()
 }).strict();
 
+export const TaskEventMetadataSchema = z.object({
+  attemptId: z.string().uuid().optional(),
+  providerId: z.string().max(128).optional(),
+  model: z.string().max(256).optional(),
+  latencyMs: z.number().finite().nonnegative().optional(),
+  promptTokens: z.number().int().nonnegative().optional(),
+  completionTokens: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional()
+}).strict();
+
 export const TaskEventSchema = z.object({
   id: z.string(),
   type: z.string(),
   at: z.string(),
   agentId: z.string().optional(),
-  message: z.string()
+  message: z.string(),
+  metadata: TaskEventMetadataSchema.optional()
 }).strict();
 
 export const TaskRecordSchema = z.object({
@@ -67,6 +78,16 @@ export interface AgentState {
   attemptId?: string | undefined;
 }
 
+export interface TaskEventMetadata {
+  attemptId?: string;
+  providerId?: string;
+  model?: string;
+  latencyMs?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
 export interface TaskEvent {
   id: string;
   type: string;
@@ -74,6 +95,7 @@ export interface TaskEvent {
   // Zod's optional() accepts an explicitly undefined value under strict optional typing.
   agentId?: string | undefined;
   message: string;
+  metadata?: TaskEventMetadata | undefined;
 }
 
 export interface TaskRecord {
@@ -102,6 +124,7 @@ export interface AgentExecutionInput {
 export interface AgentExecutionResult {
   output: string;
   contextUpdates?: Record<string, string>;
+  metadata?: Omit<TaskEventMetadata, "attemptId" | "latencyMs">;
 }
 
 export type AgentHandler = (input: AgentExecutionInput) => Promise<AgentExecutionResult>;
