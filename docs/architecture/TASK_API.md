@@ -11,3 +11,10 @@ The local Fastify API exposes a minimal task lifecycle backed by the durable JSO
 The default bind address is loopback (`127.0.0.1`). Do not change it to a public interface until authentication and private-network access controls are implemented. The API has no user authentication yet and is intended for local development only.
 
 The default model handler uses the configured OpenAI-compatible model gateway. If no eligible provider is configured, execution fails with an explicit provider configuration error; no paid provider is silently enabled. Tests inject a deterministic local handler.
+
+
+## Execution monitoring
+
+Task records include a durable, append-only event history in each snapshot. The current lifecycle emits task and agent events such as `task.started`, `agent.started`, `agent.completed`, `agent.failed`, `agent.cancelled`, and terminal task events. Agent records expose `startedAt` and `finishedAt`; task records expose `updatedAt` and a monotonically increasing `version`.
+
+The dashboard refreshes task state every 2.5 seconds only while at least one task is running. It reads the existing `GET /tasks?limit=20` response, displays agent completion progress, timestamps, outputs, errors, and the most recent 12 timeline events. Polling stops when no task is running. Manual refresh remains available. This is periodic HTTP polling, not a WebSocket stream, and it does not refresh model discovery or benchmark data on every poll.
