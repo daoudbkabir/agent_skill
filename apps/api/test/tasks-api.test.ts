@@ -20,7 +20,7 @@ const app = await buildServer({
     }
     return {
       output: `completed by ${agent.id}`,
-      metadata: { providerId: "test-provider", model: "test-model", promptTokens: 11, completionTokens: 7, totalTokens: 18 }
+      metadata: { providerId: "test-provider", model: "test-model", attemptedProviders: ["test-provider"], fallbackCount: 0, promptTokens: 11, completionTokens: 7, totalTokens: 18 }
     };
   }
 });
@@ -70,6 +70,8 @@ test("task API creates, runs, lists, and retrieves durable tasks", async () => {
   assert.equal(completedEvent.metadata.attemptId, startedEvent.metadata.attemptId);
   assert.equal(completedEvent.metadata.providerId, "test-provider");
   assert.equal(completedEvent.metadata.model, "test-model");
+  assert.deepEqual(completedEvent.metadata.attemptedProviders, ["test-provider"]);
+  assert.equal(completedEvent.metadata.fallbackCount, 0);
   assert.equal(completedEvent.metadata.promptTokens, 11);
   assert.equal(completedEvent.metadata.completionTokens, 7);
   assert.equal(typeof completedEvent.metadata.latencyMs, "number");
