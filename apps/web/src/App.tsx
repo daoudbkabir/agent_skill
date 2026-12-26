@@ -8,7 +8,8 @@ type Model = { providerId: string; modelId: string; tier: "free" | "paid"; provi
 type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
 type DiscoveryResult = { providerId: string; status: "ok" | "error" | "disabled"; models: Model[]; discoveredAt: string; error?: string };
 type TaskAgent = { id: string; status: string; output: string | null; error: string | null; startedAt: string | null; finishedAt: string | null };
-type TaskEvent = { id: string; type: string; at: string; agentId?: string; message: string };
+type TaskEventMetadata = { attemptId?: string; providerId?: string; model?: string; latencyMs?: number; promptTokens?: number; completionTokens?: number; totalTokens?: number };
+type TaskEvent = { id: string; type: string; at: string; agentId?: string; message: string; metadata?: TaskEventMetadata };
 type TaskRecord = { id: string; prompt: string; status: string; version: number; createdAt: string; updatedAt: string; agents: TaskAgent[]; events: TaskEvent[] };
 type TaskPlan = { title: string; summary: string; acceptanceCriteria: string[] };
 type Snapshot = { providers: Provider[]; health: ProviderHealth[]; models: Model[]; profiles: Profile[]; refreshedAt: string | null };
@@ -260,7 +261,13 @@ export function App() {
               <div className="task-progress-track"><span style={{ width: `${task.agents.length ? (task.agents.filter((agent) => agent.status === "completed").length / task.agents.length) * 100 : 0}%` }} /></div>
             </div>
             <div className="agent-list">{task.agents.map((agent) => <div className="agent-row" key={agent.id}><span className="agent-name">{agent.id}</span><span className={"task-status " + agent.status}>{agent.status}</span><small className="agent-timing">{agent.startedAt ? `Started ${time(agent.startedAt)}` : "Not started"}{agent.finishedAt ? ` · Finished ${time(agent.finishedAt)}` : ""}</small>{agent.error && <small className="agent-output">{agent.error}</small>}{agent.output && <details><summary>View output</summary><pre>{agent.output}</pre></details>}</div>)}</div>
-            {task.events.length > 0 && <details className="task-events"><summary>Execution timeline · {task.events.length} events</summary><ol>{task.events.slice(-12).reverse().map((event) => <li key={event.id}><time>{time(event.at)}</time><span className="event-type">{event.type}</span><p>{event.message}</p></li>)}</ol></details>}
+            {task.events.length > 0 && <details className="task-events"><summary>Execution timeline · {task.events.length} events</summary><ol>{task.events.slice(-12).reverse().map((event) => <li key={event.id}><time>{time(event.at)}</time><span className="event-type">{event.type}</span><p>{event.message}</p>{event.metadata && <small className="agent-timing">{[
+              event.metadata.attemptId && `Attempt ${event.metadata.attemptId}`,
+              event.metadata.providerId && `Provider ${event.metadata.providerId}`,
+              event.metadata.model && `Model ${event.metadata.model}`,
+              event.metadata.latencyMs !== undefined && `${event.metadata.latencyMs} ms`,
+              event.metadata.totalTokens !== undefined && `${event.metadata.totalTokens} tokens`
+            ].filter(Boolean).join(" · ")}</small>}</li>)}</ol></details>}
             <div className="task-actions">{task.status === "queued" && <button className="button small primary" disabled={taskBusy} onClick={() => void runTask(task.id)}>Run task</button>}{task.status === "failed" && <button className="button small primary" disabled={taskBusy} onClick={() => void retryTask(task.id)}>Retry failed agents</button>}{task.status === "running" && <button className="button small" disabled={taskBusy} onClick={() => void cancelTask(task.id)}>Cancel</button>}</div>
           </article>)}</div>
         </section>
