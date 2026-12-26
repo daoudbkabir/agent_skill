@@ -48,6 +48,22 @@ export async function registerTaskRoutes(app: FastifyInstance, orchestrator: Tas
     }
   });
 
+  app.post("/tasks/:taskId/retry", async (request, reply) => {
+    const params = TaskIdParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: "INVALID_TASK_ID" });
+    try {
+      const task = await orchestrator.retry(params.data.taskId);
+      void orchestrator.execute(task.id).catch((error: unknown) => {
+        request.log.error({ err: error, taskId: task.id }, "Background task retry failed");
+      });
+      return reply.code(202).send({ accepted: true, taskId: task.id, retry: true });
+    } catch (error) {
+      if (error instanceof TaskNotFoundError) return reply.code(404).send({ error: "TASK_NOT_FOUND" });
+      if (error instanceof TaskConflictError) return reply.code(409).send({ error: "TASK_NOT_RETRYABLE", message: error.message });
+      throw error;
+    }
+  });
+
   app.post("/tasks/:taskId/cancel", async (request, reply) => {
     const params = TaskIdParamsSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: "INVALID_TASK_ID" });
