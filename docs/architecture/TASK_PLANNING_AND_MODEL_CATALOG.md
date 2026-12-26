@@ -44,3 +44,13 @@ Discovered-model routing tries eligible models in benchmark/metadata order and f
 - Successful routing responses include attempted provider IDs and a fallback count. Failed requests return an unavailable response; provider credentials are never returned.
 - Circuit state is process-local and resets on API restart. It is a resilience aid, not a durable quota ledger or a guarantee that a provider's free quota is available.
 - Fallback does not bypass provider terms, authentication, quotas or paid access restrictions. No credentials are created or rotated automatically.
+
+
+## Task audit trail and execution metadata
+
+- Every task lifecycle and agent lifecycle event is retained in the task record and persisted with the existing append-only JSONL snapshot journal. The journal fsyncs each acknowledged task mutation; the audit endpoint reads the persisted event sequence.
+- `GET /tasks/:taskId/audit` returns the task ID and ordered event records without returning the task prompt, agent instructions, shared context, or generated outputs.
+- Agent start, completion, failure and cancellation events carry the stable attempt ID and elapsed execution time where available. Explicit retries receive a new attempt ID; restart recovery reuses the existing logical attempt ID.
+- Successful model-backed agents record provider ID, model ID, latency and provider-reported token usage when the upstream response includes it. Missing usage is omitted, never estimated.
+- Audit metadata never contains provider credentials or raw request/response bodies. Error text is bounded and comes from the existing sanitized runtime error path.
+- This is an operational audit trail, not a tamper-proof compliance ledger: task snapshots are append-only journal entries, but the API process and local data directory remain within the same trust boundary. The journal is single-process and must not be shared by multiple API replicas.
