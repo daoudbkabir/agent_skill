@@ -24,7 +24,9 @@ export const AgentStateSchema = z.object({
   output: z.string().nullable(),
   error: z.string().nullable(),
   startedAt: z.string().nullable(),
-  finishedAt: z.string().nullable()
+  finishedAt: z.string().nullable(),
+  // Optional to keep existing durable journal snapshots backward-compatible.
+  attemptId: z.string().uuid().optional()
 }).strict();
 
 export const TaskEventSchema = z.object({
@@ -61,6 +63,8 @@ export interface AgentState {
   error: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  // Stable across process recovery; replaced only for an explicit new attempt.
+  attemptId?: string | undefined;
 }
 
 export interface TaskEvent {
@@ -91,6 +95,8 @@ export interface AgentExecutionInput {
   agent: AgentSpec;
   sharedContext: Readonly<Record<string, string>>;
   signal: AbortSignal;
+  /** Stable idempotency key for this agent attempt, including restart recovery. */
+  idempotencyKey: string;
 }
 
 export interface AgentExecutionResult {
