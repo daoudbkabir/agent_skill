@@ -54,3 +54,13 @@ Discovered-model routing tries eligible models in benchmark/metadata order and f
 - Successful model-backed agents record selected provider ID, model ID, unique provider attempts, fallback count, latency and provider-reported token usage when the upstream response includes it. Missing usage is omitted, never estimated.
 - Audit events never contain provider credentials, prompts, agent instructions, generated outputs or raw request/response bodies. Failure events use generic messages; bounded diagnostic errors remain on the task state response, not the audit endpoint.
 - This is an operational audit trail, not a tamper-proof compliance ledger: task snapshots are append-only journal entries, but the API process and local data directory remain within the same trust boundary. The journal is single-process and must not be shared by multiple API replicas.
+
+
+## Task cancellation and restart recovery
+
+- `POST /tasks/:taskId/cancel` aborts the task's shared `AbortSignal`. The API waits for active workers to settle and persist their agent/task terminal states before returning, so the response does not report a stale `running` state.
+- Cancellation is cooperative: agent handlers and downstream providers must honor the supplied `AbortSignal`. A handler that ignores cancellation can delay the cancellation response until that handler settles; the orchestrator does not claim it can forcibly terminate arbitrary provider work.
+- A queued task cancelled before execution is durably marked `cancelled`; a later run request is rejected.
+- The execution controller is registered synchronously when execution is requested. The durable queued-to-running transition checks the current state and cancellation signal, preventing a concurrent cancel request from being overwritten by a late start transition.
+- On process restart, a task persisted as running is recovered to queued; interrupted running agents return to pending while completed outputs remain preserved. The next explicit run resumes pending work and reuses the interrupted attempt's idempotency key.
+- Recovery and the JSONL journal are single-process only. They do not provide cross-process locking or exactly-once external side effects.
