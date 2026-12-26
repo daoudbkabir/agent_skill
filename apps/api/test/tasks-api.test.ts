@@ -7,13 +7,20 @@ import { buildServer } from "../src/server.js";
 
 const directory = await mkdtemp(join(tmpdir(), "agent-os-api-"));
 let failNextAgent: string | null = null;
+let waitForAbortAgent: string | null = null;
 const agentAttempts = new Map<string, number>();
 const agentIdempotencyKeys = new Map<string, string[]>();
 const app = await buildServer({
   dataDir: directory,
-  agentHandler: async ({ agent, idempotencyKey }) => {
+  agentHandler: async ({ agent, idempotencyKey, signal }) => {
     agentAttempts.set(agent.id, (agentAttempts.get(agent.id) ?? 0) + 1);
     agentIdempotencyKeys.set(agent.id, [...(agentIdempotencyKeys.get(agent.id) ?? []), idempotencyKey]);
+    if (waitForAbortAgent === agent.id) {
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) return resolve();
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    }
     if (failNextAgent === agent.id) {
       failNextAgent = null;
       throw new Error("temporary provider failure");
@@ -164,6 +171,69 @@ test("failed task retry reruns only failed agents and preserves completed output
   const retryStartedEvents = retriedTask.events.filter((event: { type: string; agentId?: string }) => event.type === "agent.started" && event.agentId === "researcher");
   assert.equal(retryStartedEvents.length, 2);
   assert.notEqual(retryStartedEvents[0].metadata.attemptId, retryStartedEvents[1].metadata.attemptId);
+});
+
+
+test("cancelling a running task waits until worker and task states are durably cancelled", async () => {
+  waitForAbortAgent = "slow-agent";
+  const create = await app.inject({
+    method: "POST",
+    url: "/tasks",
+    payload: {
+      prompt: "Cancel a deliberately blocked task.",
+      agents: [{ id: "slow-agent", instruction: "Wait until cancellation." }]
+    }
+  });
+  assert.equal(create.statusCode, 201);
+  const created = create.json();
+  const run = await app.inject({ method: "POST", url: `/tasks/${created.id}/run` });
+  assert.equal(run.statusCode, 202);
+
+  let runningTask = created;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const response = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
+    runningTask = response.json();
+    if (runningTask.agents[0].status === "running") break;
+  }
+  assert.equal(runningTask.status, "running");
+  assert.equal(runningTask.agents[0].status, "running");
+
+  const cancelled = await app.inject({ method: "POST", url: `/tasks/${created.id}/cancel` });
+  assert.equal(cancelled.statusCode, 200);
+  const finalTask = cancelled.json();
+  assert.equal(finalTask.status, "cancelled");
+  assert.equal(finalTask.agents[0].status, "cancelled");
+  assert.ok(finalTask.agents[0].finishedAt);
+  assert.ok(finalTask.events.some((event: { type: string }) => event.type === "agent.cancelled"));
+  assert.ok(finalTask.events.some((event: { type: string }) => event.type === "task.cancelled"));
+
+  const persisted = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
+  assert.equal(persisted.json().status, "cancelled");
+  assert.equal(persisted.json().agents[0].status, "cancelled");
+  waitForAbortAgent = null;
+});
+
+test("queued task cancellation is terminal and prevents later execution", async () => {
+  const create = await app.inject({
+    method: "POST",
+    url: "/tasks",
+    payload: {
+      prompt: "Cancel before execution.",
+      agents: [{ id: "not-started", instruction: "Do not run." }]
+    }
+  });
+  const created = create.json();
+  const cancelled = await app.inject({ method: "POST", url: `/tasks/${created.id}/cancel` });
+  assert.equal(cancelled.statusCode, 200);
+  assert.equal(cancelled.json().status, "cancelled");
+  assert.equal(cancelled.json().agents[0].status, "cancelled");
+
+  const run = await app.inject({ method: "POST", url: `/tasks/${created.id}/run` });
+  assert.equal(run.statusCode, 409);
+  const finalTask = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
+  assert.equal(finalTask.json().status, "cancelled");
+  assert.equal(agentAttempts.get("not-started") ?? 0, 0);
 });
 
 test("retry rejects tasks that are not failed", async () => {
