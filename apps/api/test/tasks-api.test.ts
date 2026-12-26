@@ -131,6 +131,9 @@ test("failed task retry reruns only failed agents and preserves completed output
   assert.equal(failedTask.status, "failed");
   assert.equal(failedTask.agents[0].status, "failed");
   assert.equal(failedTask.agents[1].status, "completed");
+  const failedAuditEvent = failedTask.events.find((event: { type: string; agentId?: string }) => event.type === "agent.failed" && event.agentId === "researcher");
+  assert.ok(failedAuditEvent.metadata.attemptId, "failed attempts retain their attempt identity");
+  assert.equal(typeof failedAuditEvent.metadata.latencyMs, "number");
   const preservedWriterOutput = failedTask.agents[1].output;
 
   const retry = await app.inject({ method: "POST", url: `/tasks/${created.id}/retry` });
@@ -154,6 +157,9 @@ test("failed task retry reruns only failed agents and preserves completed output
   assert.notEqual(researcherKeys[0], researcherKeys[1], "an explicit retry must receive a fresh idempotency key");
   assert.ok(retriedTask.events.some((event: { type: string }) => event.type === "task.retry_queued"));
   assert.ok(retriedTask.events.some((event: { type: string }) => event.type === "agent.retry_queued"));
+  const retryStartedEvents = retriedTask.events.filter((event: { type: string; agentId?: string }) => event.type === "agent.started" && event.agentId === "researcher");
+  assert.equal(retryStartedEvents.length, 2);
+  assert.notEqual(retryStartedEvents[0].metadata.attemptId, retryStartedEvents[1].metadata.attemptId);
 });
 
 test("retry rejects tasks that are not failed", async () => {
