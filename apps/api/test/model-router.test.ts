@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DiscoveredModelRouter } from "../src/modules/models/router.js";
+import { ModelGateway } from "../src/modules/models/gateway.js";
 import { ModelDiscoveryConfigSchema } from "../src/modules/models/discovery.js";
 import { ModelGatewayConfigSchema } from "../src/modules/models/types.js";
 
@@ -200,4 +201,34 @@ test("router does not retry a rate-limited provider before falling back", async 
   assert.equal(result.providerId, "backup");
   assert.equal(calls.get("limited"), 1, "HTTP 429 should not be retried on the same provider");
   assert.equal(calls.get("backup"), 1);
+});
+
+
+test("model gateway returns provider attempts and fallback count for task auditing", async () => {
+  const config = ModelGatewayConfigSchema.parse({
+    providers: [
+      { id: "provider-a", baseUrl: "https://a.example/v1", model: "a-model", tier: "free", enabled: true, priority: 1 },
+      { id: "provider-b", baseUrl: "https://b.example/v1", model: "b-model", tier: "free", enabled: true, priority: 2 }
+    ],
+    timeoutMs: 2_000,
+    maxRetriesPerProvider: 0,
+    circuitFailureThreshold: 3,
+    circuitCooldownMs: 1_000
+  });
+  const gateway = new ModelGateway(config, {}, async (input) => {
+    if (String(input).includes("a.example")) return new Response("temporarily unavailable", { status: 503 });
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "served by backup" } }],
+      usage: { prompt_tokens: 4, completion_tokens: 6, total_tokens: 10 }
+    }), { status: 200 });
+  });
+
+  const result = await gateway.chat({
+    messages: [{ role: "user", content: "Run a task." }]
+  });
+  assert.equal(result.providerId, "provider-b");
+  assert.equal(result.model, "b-model");
+  assert.deepEqual(result.attemptedProviders, ["provider-a", "provider-b"]);
+  assert.equal(result.fallbackCount, 1);
+  assert.equal(result.usage?.totalTokens, 10);
 });
