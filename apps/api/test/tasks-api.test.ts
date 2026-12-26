@@ -43,6 +43,13 @@ test("task API creates, runs, lists, and retrieves durable tasks", async () => {
   }
   assert.equal(finalTask.status, "completed");
   assert.equal(finalTask.agents[0].output, "completed by researcher");
+  assert.ok(finalTask.agents[0].startedAt, "agent start time is recorded");
+  assert.ok(finalTask.agents[0].finishedAt, "agent finish time is recorded");
+  assert.deepEqual(
+    finalTask.events.map((event: { type: string }) => event.type),
+    ["task.created", "task.started", "agent.started", "agent.completed", "task.completed"]
+  );
+  assert.ok(finalTask.events.every((event: { at: string; message: string }) => event.at && event.message));
 
   const list = await app.inject({ method: "GET", url: "/tasks?limit=10" });
   assert.equal(list.statusCode, 200);
