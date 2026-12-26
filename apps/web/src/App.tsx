@@ -131,6 +131,21 @@ export function App() {
     }
   }
 
+  async function retryTask(taskId: string) {
+    setTaskBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("/tasks/" + taskId + "/retry", { method: "POST", body: "{}" });
+      await load();
+      setNotice("Retry accepted. Previously completed agents are preserved.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Task retry could not be started.");
+    } finally {
+      setTaskBusy(false);
+    }
+  }
+
   async function cancelTask(taskId: string) {
     setTaskBusy(true);
     setError("");
@@ -234,7 +249,7 @@ export function App() {
             </div>
             <div className="agent-list">{task.agents.map((agent) => <div className="agent-row" key={agent.id}><span className="agent-name">{agent.id}</span><span className={"task-status " + agent.status}>{agent.status}</span><small className="agent-timing">{agent.startedAt ? `Started ${time(agent.startedAt)}` : "Not started"}{agent.finishedAt ? ` · Finished ${time(agent.finishedAt)}` : ""}</small>{agent.error && <small className="agent-output">{agent.error}</small>}{agent.output && <details><summary>View output</summary><pre>{agent.output}</pre></details>}</div>)}</div>
             {task.events.length > 0 && <details className="task-events"><summary>Execution timeline · {task.events.length} events</summary><ol>{task.events.slice(-12).reverse().map((event) => <li key={event.id}><time>{time(event.at)}</time><span className="event-type">{event.type}</span><p>{event.message}</p></li>)}</ol></details>}
-            <div className="task-actions">{task.status === "queued" && <button className="button small primary" disabled={taskBusy} onClick={() => void runTask(task.id)}>Run task</button>}{task.status === "running" && <button className="button small" disabled={taskBusy} onClick={() => void cancelTask(task.id)}>Cancel</button>}</div>
+            <div className="task-actions">{task.status === "queued" && <button className="button small primary" disabled={taskBusy} onClick={() => void runTask(task.id)}>Run task</button>}{task.status === "failed" && <button className="button small primary" disabled={taskBusy} onClick={() => void retryTask(task.id)}>Retry failed agents</button>}{task.status === "running" && <button className="button small" disabled={taskBusy} onClick={() => void cancelTask(task.id)}>Cancel</button>}</div>
           </article>)}</div>
         </section>
         <section id="setup" className="panel setup-panel">
