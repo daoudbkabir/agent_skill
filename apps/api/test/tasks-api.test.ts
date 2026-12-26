@@ -18,7 +18,10 @@ const app = await buildServer({
       failNextAgent = null;
       throw new Error("temporary provider failure");
     }
-    return { output: `completed by ${agent.id}` };
+    return {
+      output: `completed by ${agent.id}`,
+      metadata: { providerId: "test-provider", model: "test-model", promptTokens: 11, completionTokens: 7, totalTokens: 18 }
+    };
   }
 });
 
@@ -61,6 +64,26 @@ test("task API creates, runs, lists, and retrieves durable tasks", async () => {
     ["task.created", "task.started", "agent.started", "agent.completed", "task.completed"]
   );
   assert.ok(finalTask.events.every((event: { at: string; message: string }) => event.at && event.message));
+  const startedEvent = finalTask.events.find((event: { type: string }) => event.type === "agent.started");
+  const completedEvent = finalTask.events.find((event: { type: string }) => event.type === "agent.completed");
+  assert.ok(startedEvent.metadata.attemptId, "attempt identity is included in the audit trail");
+  assert.equal(completedEvent.metadata.attemptId, startedEvent.metadata.attemptId);
+  assert.equal(completedEvent.metadata.providerId, "test-provider");
+  assert.equal(completedEvent.metadata.model, "test-model");
+  assert.equal(completedEvent.metadata.promptTokens, 11);
+  assert.equal(completedEvent.metadata.completionTokens, 7);
+  assert.equal(typeof completedEvent.metadata.latencyMs, "number");
+
+  const audit = await app.inject({ method: "GET", url: `/tasks/${created.id}/audit` });
+  assert.equal(audit.statusCode, 200);
+  assert.equal(audit.json().taskId, created.id);
+  assert.equal(audit.json().events.length, finalTask.events.length);
+  assert.ok(!audit.body.includes("Build a small research report."), "audit endpoint must not return task prompts");
+
+  const invalidAudit = await app.inject({ method: "GET", url: "/tasks/not-a-uuid/audit" });
+  assert.equal(invalidAudit.statusCode, 400);
+  const missingAudit = await app.inject({ method: "GET", url: "/tasks/00000000-0000-4000-8000-000000000000/audit" });
+  assert.equal(missingAudit.statusCode, 404);
 
   const list = await app.inject({ method: "GET", url: "/tasks?limit=10" });
   assert.equal(list.statusCode, 200);
