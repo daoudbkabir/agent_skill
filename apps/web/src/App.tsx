@@ -6,8 +6,9 @@ type ProviderHealth = { providerId: string; consecutiveFailures: number; circuit
 type Model = { providerId: string; modelId: string; tier: "free" | "paid"; providerPriority: number; contextLength?: number; capabilities: string[]; metadataConfidence: string };
 type Profile = { providerId: string; modelId: string; taskType: string; score: number; benchmarkVersion: string; evaluatedAt: string };
 type DiscoveryResult = { providerId: string; status: "ok" | "error" | "disabled"; models: Model[]; discoveredAt: string; error?: string };
-type TaskAgent = { id: string; status: string; output: string | null; error: string | null };
-type TaskRecord = { id: string; prompt: string; status: string; createdAt: string; updatedAt: string; agents: TaskAgent[] };
+type TaskAgent = { id: string; status: string; output: string | null; error: string | null; startedAt: string | null; finishedAt: string | null };
+type TaskEvent = { id: string; type: string; at: string; agentId?: string; message: string };
+type TaskRecord = { id: string; prompt: string; status: string; version: number; createdAt: string; updatedAt: string; agents: TaskAgent[]; events: TaskEvent[] };
 type TaskPlan = { title: string; summary: string; acceptanceCriteria: string[] };
 type Snapshot = { providers: Provider[]; health: ProviderHealth[]; models: Model[]; profiles: Profile[]; refreshedAt: string | null };
 
@@ -68,6 +69,17 @@ export function App() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Poll only task state while work is active; avoid repeatedly refreshing model catalogs.
+  useEffect(() => {
+    if (!taskRecords.some((task) => task.status === "running")) return;
+    const timer = window.setInterval(() => {
+      void api<{ tasks: TaskRecord[] }>("/tasks?limit=20")
+        .then((data) => setTaskRecords(data.tasks))
+        .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Task refresh failed."));
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [taskRecords]);
 
   async function discover() {
     setRefreshing(true);
@@ -164,6 +176,7 @@ export function App() {
         <a className="nav-item" href="#providers"><span>⌘</span> Model providers</a>
         <a className="nav-item" href="#catalog"><span>▦</span> Model catalog</a>
         <a className="nav-item" href="#benchmarks"><span>⌁</span> Benchmarks</a>
+        <a className="nav-item" href="#tasks"><span>▤</span> Task workspace</a>
         <div className="sidebar-bottom"><span className="pulse" /> LOCAL CONTROL PLANE <small>Loopback-only · No cloud bill</small></div>
       </aside>
 
@@ -208,14 +221,19 @@ export function App() {
         </section>
 
         <section id="tasks" className="panel">
-          <div className="section-head"><div><h2>Task workspace</h2><p>Plan with a configured model, inspect the agents, then explicitly start execution.</p></div><span className="subtle-count">{taskRecords.length} recent tasks</span></div>
+          <div className="section-head"><div><h2>Task workspace</h2><p>Live task state, agent-level execution, outputs and durable event history.</p></div><span className="subtle-count">{taskRecords.length} recent tasks · {taskRecords.filter((task) => task.status === "running").length} active</span></div>
           <label className="task-label" htmlFor="task-prompt">What should the agent team work on?</label>
           <textarea id="task-prompt" className="task-prompt" value={taskPrompt} onChange={(event) => setTaskPrompt(event.target.value)} maxLength={20000} placeholder="Describe a research, coding, analysis or writing task..." />
           <div className="task-actions"><button className="button primary" onClick={() => void createTask()} disabled={taskBusy || taskPrompt.trim().length === 0}>{taskBusy ? "Working…" : "Plan task"}</button><button className="button" onClick={() => void load()} disabled={taskBusy}>Refresh tasks</button></div>
           {lastPlan && <div className="plan-preview"><strong>{lastPlan.title}</strong><p>{lastPlan.summary}</p><span>Acceptance criteria</span><ul>{lastPlan.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
           <div className="task-list">{taskRecords.length === 0 ? <div className="empty">No tasks yet. Plan a task above after configuring a model provider.</div> : taskRecords.map((task) => <article className="task-card" key={task.id}>
-            <div className="task-card-head"><div><strong>{task.prompt}</strong><small>{task.id}</small></div><span className={"task-status " + task.status}>{task.status}</span></div>
-            <div className="agent-list">{task.agents.map((agent) => <div className="agent-row" key={agent.id}><span className="agent-name">{agent.id}</span><span className={"task-status " + agent.status}>{agent.status}</span>{agent.error && <small className="agent-output">{agent.error}</small>}{agent.output && <details><summary>View output</summary><pre>{agent.output}</pre></details>}</div>)}</div>
+            <div className="task-card-head"><div><strong>{task.prompt}</strong><small>{task.id} · v{task.version} · Updated {time(task.updatedAt)}</small></div><span className={"task-status " + task.status}>{task.status}</span></div>
+            <div className="task-progress" aria-label={`Completed ${task.agents.filter((agent) => agent.status === "completed").length} of ${task.agents.length} agents`}>
+              <div className="task-progress-copy"><span>AGENT PROGRESS</span><strong>{task.agents.filter((agent) => agent.status === "completed").length} / {task.agents.length} completed</strong></div>
+              <div className="task-progress-track"><span style={{ width: `${task.agents.length ? (task.agents.filter((agent) => agent.status === "completed").length / task.agents.length) * 100 : 0}%` }} /></div>
+            </div>
+            <div className="agent-list">{task.agents.map((agent) => <div className="agent-row" key={agent.id}><span className="agent-name">{agent.id}</span><span className={"task-status " + agent.status}>{agent.status}</span><small className="agent-timing">{agent.startedAt ? `Started ${time(agent.startedAt)}` : "Not started"}{agent.finishedAt ? ` · Finished ${time(agent.finishedAt)}` : ""}</small>{agent.error && <small className="agent-output">{agent.error}</small>}{agent.output && <details><summary>View output</summary><pre>{agent.output}</pre></details>}</div>)}</div>
+            {task.events.length > 0 && <details className="task-events"><summary>Execution timeline · {task.events.length} events</summary><ol>{task.events.slice(-12).reverse().map((event) => <li key={event.id}><time>{time(event.at)}</time><span className="event-type">{event.type}</span><p>{event.message}</p></li>)}</ol></details>}
             <div className="task-actions">{task.status === "queued" && <button className="button small primary" disabled={taskBusy} onClick={() => void runTask(task.id)}>Run task</button>}{task.status === "running" && <button className="button small" disabled={taskBusy} onClick={() => void cancelTask(task.id)}>Cancel</button>}</div>
           </article>)}</div>
         </section>
