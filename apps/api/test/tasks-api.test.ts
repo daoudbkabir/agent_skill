@@ -6,9 +6,18 @@ import { join } from "node:path";
 import { buildServer } from "../src/server.js";
 
 const directory = await mkdtemp(join(tmpdir(), "agent-os-api-"));
+let failNextAgent: string | null = null;
+const agentAttempts = new Map<string, number>();
 const app = await buildServer({
   dataDir: directory,
-  agentHandler: async ({ agent }) => ({ output: `completed by ${agent.id}` })
+  agentHandler: async ({ agent }) => {
+    agentAttempts.set(agent.id, (agentAttempts.get(agent.id) ?? 0) + 1);
+    if (failNextAgent === agent.id) {
+      failNextAgent = null;
+      throw new Error("temporary provider failure");
+    }
+    return { output: `completed by ${agent.id}` };
+  }
 });
 
 before(async () => app.ready());
@@ -63,4 +72,70 @@ test("task API validates malformed input and identifiers", async () => {
   assert.equal(invalidId.statusCode, 400);
   const missing = await app.inject({ method: "GET", url: "/tasks/00000000-0000-4000-8000-000000000000" });
   assert.equal(missing.statusCode, 404);
+});
+
+
+test("failed task retry reruns only failed agents and preserves completed outputs", async () => {
+  failNextAgent = "researcher";
+  const create = await app.inject({
+    method: "POST",
+    url: "/tasks",
+    payload: {
+      prompt: "Research and draft a short report.",
+      agents: [
+        { id: "researcher", instruction: "Collect verified facts." },
+        { id: "writer", instruction: "Draft the report." }
+      ],
+      maxParallelAgents: 1
+    }
+  });
+  assert.equal(create.statusCode, 201);
+  const created = create.json();
+  const firstRun = await app.inject({ method: "POST", url: `/tasks/${created.id}/run` });
+  assert.equal(firstRun.statusCode, 202);
+
+  let failedTask = created;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const response = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
+    failedTask = response.json();
+    if (failedTask.status === "failed" || failedTask.status === "completed") break;
+  }
+  assert.equal(failedTask.status, "failed");
+  assert.equal(failedTask.agents[0].status, "failed");
+  assert.equal(failedTask.agents[1].status, "completed");
+  const preservedWriterOutput = failedTask.agents[1].output;
+
+  const retry = await app.inject({ method: "POST", url: `/tasks/${created.id}/retry` });
+  assert.equal(retry.statusCode, 202);
+  assert.equal(retry.json().retry, true);
+
+  let retriedTask = failedTask;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const response = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
+    retriedTask = response.json();
+    if (retriedTask.status === "failed" || retriedTask.status === "completed") break;
+  }
+  assert.equal(retriedTask.status, "completed");
+  assert.equal(retriedTask.agents[0].output, "completed by researcher");
+  assert.equal(retriedTask.agents[1].output, preservedWriterOutput);
+  assert.equal(agentAttempts.get("researcher"), 2);
+  assert.equal(agentAttempts.get("writer"), 1);
+  assert.ok(retriedTask.events.some((event: { type: string }) => event.type === "task.retry_queued"));
+  assert.ok(retriedTask.events.some((event: { type: string }) => event.type === "agent.retry_queued"));
+});
+
+test("retry rejects tasks that are not failed", async () => {
+  const create = await app.inject({
+    method: "POST",
+    url: "/tasks",
+    payload: {
+      prompt: "Do not retry a queued task.",
+      agents: [{ id: "reviewer", instruction: "Review." }]
+    }
+  });
+  const task = create.json();
+  const retry = await app.inject({ method: "POST", url: `/tasks/${task.id}/retry` });
+  assert.equal(retry.statusCode, 409);
 });
