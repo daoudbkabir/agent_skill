@@ -7,7 +7,7 @@ import { buildServer } from "../src/server.js";
 
 const directory = await mkdtemp(join(tmpdir(), "agent-os-api-"));
 let failNextAgent: string | null = null;
-let waitForAbortAgent: string | null = null;
+const waitForAbortAgents = new Set<string>();
 const agentAttempts = new Map<string, number>();
 const agentIdempotencyKeys = new Map<string, string[]>();
 const app = await buildServer({
@@ -15,7 +15,7 @@ const app = await buildServer({
   agentHandler: async ({ agent, idempotencyKey, signal }) => {
     agentAttempts.set(agent.id, (agentAttempts.get(agent.id) ?? 0) + 1);
     agentIdempotencyKeys.set(agent.id, [...(agentIdempotencyKeys.get(agent.id) ?? []), idempotencyKey]);
-    if (waitForAbortAgent === agent.id) {
+    if (waitForAbortAgents.has(agent.id)) {
       await new Promise<void>((resolve) => {
         if (signal.aborted) return resolve();
         signal.addEventListener("abort", () => resolve(), { once: true });
@@ -175,13 +175,18 @@ test("failed task retry reruns only failed agents and preserves completed output
 
 
 test("cancelling a running task waits until worker and task states are durably cancelled", async () => {
-  waitForAbortAgent = "slow-agent";
+  waitForAbortAgents.add("slow-agent-a");
+  waitForAbortAgents.add("slow-agent-b");
   const create = await app.inject({
     method: "POST",
     url: "/tasks",
     payload: {
       prompt: "Cancel a deliberately blocked task.",
-      agents: [{ id: "slow-agent", instruction: "Wait until cancellation." }]
+      agents: [
+        { id: "slow-agent-a", instruction: "Wait until cancellation." },
+        { id: "slow-agent-b", instruction: "Wait until cancellation." }
+      ],
+      maxParallelAgents: 2
     }
   });
   assert.equal(create.statusCode, 201);
@@ -194,24 +199,24 @@ test("cancelling a running task waits until worker and task states are durably c
     await new Promise((resolve) => setTimeout(resolve, 10));
     const response = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
     runningTask = response.json();
-    if (runningTask.agents[0].status === "running") break;
+    if (runningTask.agents.every((agent: { status: string }) => agent.status === "running")) break;
   }
   assert.equal(runningTask.status, "running");
-  assert.equal(runningTask.agents[0].status, "running");
+  assert.deepEqual(runningTask.agents.map((agent: { status: string }) => agent.status), ["running", "running"]);
 
   const cancelled = await app.inject({ method: "POST", url: `/tasks/${created.id}/cancel` });
   assert.equal(cancelled.statusCode, 200);
   const finalTask = cancelled.json();
   assert.equal(finalTask.status, "cancelled");
-  assert.equal(finalTask.agents[0].status, "cancelled");
-  assert.ok(finalTask.agents[0].finishedAt);
+  assert.deepEqual(finalTask.agents.map((agent: { status: string }) => agent.status), ["cancelled", "cancelled"]);
+  assert.ok(finalTask.agents.every((agent: { finishedAt: string | null }) => agent.finishedAt));
   assert.ok(finalTask.events.some((event: { type: string }) => event.type === "agent.cancelled"));
   assert.ok(finalTask.events.some((event: { type: string }) => event.type === "task.cancelled"));
 
   const persisted = await app.inject({ method: "GET", url: `/tasks/${created.id}` });
   assert.equal(persisted.json().status, "cancelled");
-  assert.equal(persisted.json().agents[0].status, "cancelled");
-  waitForAbortAgent = null;
+  assert.deepEqual(persisted.json().agents.map((agent: { status: string }) => agent.status), ["cancelled", "cancelled"]);
+  waitForAbortAgents.clear();
 });
 
 test("queued task cancellation is terminal and prevents later execution", async () => {
