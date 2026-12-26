@@ -65,7 +65,14 @@ export async function buildServer(options: ServerOptions = {}) {
     });
     return {
       output: result.content,
-      contextUpdates: { [`agent.${input.agent.id}.model`]: `${result.providerId}/${result.model}` }
+      contextUpdates: { [`agent.${input.agent.id}.model`]: `${result.providerId}/${result.model}` },
+      metadata: {
+        providerId: result.providerId,
+        model: result.model,
+        ...(result.usage?.promptTokens === undefined ? {} : { promptTokens: result.usage.promptTokens }),
+        ...(result.usage?.completionTokens === undefined ? {} : { completionTokens: result.usage.completionTokens }),
+        ...(result.usage?.totalTokens === undefined ? {} : { totalTokens: result.usage.totalTokens })
+      }
     };
   });
   const orchestrator = new TaskOrchestrator(repository, agentHandler);
