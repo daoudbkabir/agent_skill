@@ -112,7 +112,8 @@ export class ModelGateway {
       });
 
       if (!response.ok) {
-        // Rate limits should fall through to another eligible provider, not hammer the same quota.\n        const retryable = response.status === 408 || response.status === 409 || response.status >= 500;
+        // Rate limits should fall through to another eligible provider, not hammer the same quota.
+        const retryable = response.status === 408 || response.status === 409 || response.status >= 500;
         throw new UpstreamError(`Provider '${provider.id}' returned HTTP ${response.status}.`, retryable);
       }
 
