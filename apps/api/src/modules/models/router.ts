@@ -137,7 +137,7 @@ export class DiscoveredModelRouter {
             benchmarkVersion: candidate.benchmarkVersion,
             catalogRefreshedAt: this.refreshedAt ?? new Date().toISOString(),
             attemptedProviders,
-            fallbackCount: Math.max(0, attemptedProviders.length - 1)
+            fallbackCount: Math.max(0, attemptedProviders.length - 1 + skippedOpenCircuits)
           }
         };
       } catch (error) {
