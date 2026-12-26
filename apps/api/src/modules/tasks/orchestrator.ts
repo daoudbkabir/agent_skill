@@ -182,7 +182,7 @@ export class TaskOrchestrator {
               type: cancelled ? "agent.cancelled" : "agent.failed",
               at: now(),
               agentId: agent.id,
-              message: cancelled ? `Agent ${agent.id} cancelled.` : `Agent ${agent.id} failed: ${safeError(error)}`,
+              message: cancelled ? `Agent ${agent.id} cancelled.` : `Agent ${agent.id} failed.`,
               metadata: { attemptId, latencyMs: Date.now() - startedAt }
             }]
           }));
