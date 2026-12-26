@@ -52,5 +52,5 @@ Discovered-model routing tries eligible models in benchmark/metadata order and f
 - `GET /tasks/:taskId/audit` returns the task ID and ordered event records without returning the task prompt, agent instructions, shared context, or generated outputs.
 - Agent start, completion, failure and cancellation events carry the stable attempt ID and elapsed execution time where available. Explicit retries receive a new attempt ID; restart recovery reuses the existing logical attempt ID.
 - Successful model-backed agents record provider ID, model ID, latency and provider-reported token usage when the upstream response includes it. Missing usage is omitted, never estimated.
-- Audit metadata never contains provider credentials or raw request/response bodies. Error text is bounded and comes from the existing sanitized runtime error path.
+- Audit events never contain provider credentials, prompts, agent instructions, generated outputs or raw request/response bodies. Failure events use generic messages; bounded diagnostic errors remain on the task state response, not the audit endpoint.
 - This is an operational audit trail, not a tamper-proof compliance ledger: task snapshots are append-only journal entries, but the API process and local data directory remain within the same trust boundary. The journal is single-process and must not be shared by multiple API replicas.
