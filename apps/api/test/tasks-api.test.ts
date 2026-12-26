@@ -76,6 +76,7 @@ test("task API validates malformed input and identifiers", async () => {
 
 
 test("failed task retry reruns only failed agents and preserves completed outputs", async () => {
+  agentAttempts.clear();
   failNextAgent = "researcher";
   const create = await app.inject({
     method: "POST",
